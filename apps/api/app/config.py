@@ -9,6 +9,13 @@ import os
 from dataclasses import dataclass
 from functools import lru_cache
 
+# Embedding contract. `EMBEDDING_DIMENSIONS` is baked into the
+# `chunks.embedding` column, so changing the model or dimensions means a
+# migration plus a full re-embed of every chunk; retrieval must reject
+# query embeddings produced by any other model.
+EMBEDDING_MODEL = "voyage-4-lite"
+EMBEDDING_DIMENSIONS = 1024
+
 
 @dataclass(frozen=True)
 class Settings:

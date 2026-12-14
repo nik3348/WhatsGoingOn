@@ -2,7 +2,8 @@
 
 The connection URL comes from app.config settings (POSTGRES_* env
 vars), keeping .env as the single source of truth. `target_metadata`
-is wired to the ORM models' metadata in Step 0b when tables land.
+is the ORM metadata from app.models, so `alembic check` and
+autogenerate compare migrations against the real models.
 """
 
 from logging.config import fileConfig
@@ -11,6 +12,7 @@ from sqlalchemy import engine_from_config, pool
 
 from alembic import context
 from app.config import get_settings
+from app.models import Base
 
 config = context.config
 
@@ -21,7 +23,7 @@ if config.config_file_name is not None:
 settings_url = get_settings().database_url
 config.set_main_option("sqlalchemy.url", settings_url.replace("%", "%%"))
 
-target_metadata = None
+target_metadata = Base.metadata
 
 
 def run_migrations_offline() -> None:
