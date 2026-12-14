@@ -8,6 +8,14 @@ of truth in .env / .env.example.
 import os
 from dataclasses import dataclass
 from functools import lru_cache
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+# Root .env is the single source of truth for local overrides; docker
+# compose reads the same file. Values already in the process environment
+# win (load_dotenv does not override).
+load_dotenv(Path(__file__).resolve().parents[3] / ".env")
 
 # Embedding contract. `EMBEDDING_DIMENSIONS` is baked into the
 # `chunks.embedding` column, so changing the model or dimensions means a

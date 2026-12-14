@@ -21,11 +21,12 @@ once the database answers.
 
     uv run ruff check .
     uv run ruff format --check .
-    uv run mypy app
+    uv run mypy .
     uv run pytest
 
 ## Migrations
 
     uv run alembic revision --autogenerate -m "<message>"
     uv run alembic upgrade head
+    uv run alembic check           # models vs live schema drift
     uv run alembic downgrade -1

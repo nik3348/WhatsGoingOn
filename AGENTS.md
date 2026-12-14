@@ -4,27 +4,29 @@ Spoiler-free answers about the episode/scene the user is currently watching:
 the user supplies show, season, episode, and current timestamp; the app must
 never reveal anything from later than that point.
 
-## Stack and layout (planned — nothing scaffolded yet)
+## Stack and layout
 
-- `apps/web` — TanStack Start, package manager **pnpm** (package name `web`)
-- `apps/api` — FastAPI, **uv**, SQLAlchemy-style access to PostgreSQL
-- PostgreSQL + **pgvector** via Docker Compose (service `db`, root compose file)
-- **Alembic** migrations, run from `apps/api`
-- Ingestion v1: `.srt`/`.vtt` cues only → scene chunks → embeddings in pgvector
-
-This directory had no code, manifests, or tooling when this file was written.
-Commands below are the planned canonical forms: verify them against the real
-`package.json`/`pyproject.toml`/compose file as soon as scaffolding lands,
-fix this file in the same change, and treat executable config as truth when
-the two disagree. Do not present planned commands as verified until run.
+- `apps/web` — TanStack Start (React, Vite; pnpm workspace package `web`).
+  Dev server http://localhost:3000; home route calls the API `/health`.
+- `apps/api` — FastAPI, SQLAlchemy 2 (sync, psycopg), Alembic, uv.
+  Entrypoint `app.main:app`; models in `app/models.py`.
+- PostgreSQL + pgvector via Docker Compose (service `db`,
+  `pgvector/pgvector:pg17`, volume `pgdata`).
+- Python 3.13 (`apps/api/.python-version`), Node 22, pnpm 12 (corepack;
+  pinned in root `package.json`). Root is a pnpm workspace (`apps/*`).
+- Ingestion v1: `.srt`/`.vtt` cues only → small gap-based chunks (tunable
+  constants, not hardcoded) → embeddings in pgvector.
 
 ## Spoiler invariant (non-negotiable)
 
-A chunk is retrievable iff:
+A chunk is retrievable only within the viewer's show AND iff:
 
-    (chunk.season, chunk.episode) < (now.season, now.episode)
-    OR (chunk.season == now.season AND chunk.episode == now.episode
-        AND chunk.end_sec <= now.timestamp_sec)
+    chunk.show_id == now.show_id
+    AND (
+      (chunk.season, chunk.episode) < (now.season, now.episode)
+      OR (chunk.season == now.season AND chunk.episode == now.episode
+          AND chunk.end_sec <= now.timestamp_sec)
+    )
 
 - Bound on **`end_sec`**, not `start_sec`: a chunk 590–630s leaks future
   dialogue to a viewer at 600s. `end_sec == timestamp_sec` is allowed;
@@ -32,46 +34,64 @@ A chunk is retrievable iff:
 - Filter in SQL **before** vector ranking and `LIMIT` — never
   retrieve-then-filter. Every retrieval path (SQL and pgvector) applies the
   same bound; a second code path without it is a bug.
+- `chunks` denormalise `show_id`/`season`/`episode` so the bound is a
+  single-table predicate; `ix_chunks_cutoff` covers
+  `(show_id, season, episode, end_sec)`. No ANN index for MVP — exact scan
+  after filtering.
 - The answer prompt receives only filtered chunks. If they are insufficient,
   answer that the information is not available yet — never speculate about
   later scenes, episodes, or seasons.
 - Every retrieval test fixture includes canary chunks that must NOT be
   returned: same-episode `end_sec = now + 1`, later episode (from its first
-  second), later season. Also include allowed canaries: previous episode,
-  same-episode `end_sec == now`.
+  second), later season, and a chunk from another show. Also include allowed
+  canaries: previous episode, same-episode `end_sec == now`.
 - Any change to prompts, the chunker, filters, or retrieval SQL lands with
   updated spoiler-leakage tests in the same change. Use `/tdd-cutoff`.
   Load the `spoiler-guard` skill before reviewing such changes.
 
-## Canonical commands (planned until scaffolded and verified)
+## Embeddings and answer model (locked)
 
-Web (`apps/web`, from repo root):
+- Embeddings: Voyage `voyage-4-lite`, **1024 dimensions**, requested
+  explicitly; chunks use `input_type="document"`, questions
+  `input_type="query"`. Constants live in `app/config.py`; the dimension is
+  baked into `chunks.embedding vector(1024)`.
+- Changing model or dimensions = migration + full re-embed. Retrieval must
+  reject query embeddings from any other model (`chunks.embedding_model`).
+- Answers: Anthropic Haiku-class model (exact ID confirmed at Step 3).
+- Put both behind `Embedder`/`AnswerModel` interfaces with fakes for tests;
+  no test may call a paid API.
+
+## Canonical commands (verified 2026-12-14)
+
+Web, from repo root:
 
     pnpm install
-    pnpm --filter web dev
+    pnpm --filter web dev      # http://localhost:3000
     pnpm --filter web lint
     pnpm --filter web typecheck
-    pnpm --filter web test            # single test: append the test path/name pattern the runner accepts
+    pnpm --filter web test     # single file: pnpm --filter web test src/lib/api.test.ts
+    pnpm --filter web build    # regenerates src/routeTree.gen.ts (committed)
 
-API (`apps/api`, from repo root unless noted):
+API, inside `apps/api`:
 
-    uv sync                           # run inside apps/api
-    uv run uvicorn app.main:app --reload   # planned entrypoint; confirm at scaffold
+    uv sync
+    uv run uvicorn app.main:app --reload    # http://localhost:8000
     uv run ruff check .
     uv run ruff format --check .
     uv run mypy .
-    uv run pytest                     # single test: uv run pytest <path>::<test> -xvs
+    uv run pytest              # single test: uv run pytest tests/test_health.py::test_health_ok_when_db_answers -xvs
 
 Database / migrations:
 
-    docker compose up -d db
-    uv run alembic upgrade head       # run inside apps/api
+    docker compose up -d db                    # from repo root
+    uv run alembic upgrade head                # inside apps/api
     uv run alembic revision --autogenerate -m "<message>"
+    uv run alembic check                       # models vs live schema drift
     uv run alembic downgrade -1
+    docker compose exec -T db psql -U whatsgoingon -d whatsgoingon -c '\dt'
 
 Verification order: lint → typecheck → test (spoiler tests first when
-touching retrieval). Record exact single-test invocations here once the
-runners exist; do not guess runner flags from memory in future sessions.
+touching retrieval).
 
 ## OpenCode project setup
 
