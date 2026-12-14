@@ -5,15 +5,7 @@ the repo. Maintained via the `codemap` skill; keep it factual and < ~150 lines.
 
 ## Status
 
-Steps 0a–5 done and verified on 2026-12-14: API serves `/health`,
-`/shows`, and spoiler-bounded `/ask`; schema/migrations, ingestion,
-retrieval, grounded answers with citations, and deterministic
-insufficient-context responses are in place. The web app has the Q&A UI
-(picker from `/shows`, mm:ss timestamp, question, answer panel with
-server-echoed cutoff + citations) and a Playwright smoke test on the
-real API/DB with dev-only fake providers. Synthetic demo show
-(`data/demo`) + spoiler eval sweep (`tests/test_demo_eval.py`) in place;
-`/clean-pass` run, no dead code found.
+Steps 0a–5 done and verified on 2026-12-14: API serves `/health`, `/shows`, and spoiler-bounded `/ask`; schema/migrations, ingestion, retrieval, grounded answers with citations, and deterministic insufficient-context responses are in place. The web app has the Q&A UI (picker from `/shows`, mm:ss timestamp, question, answer panel with server-echoed cutoff + citations) and a Playwright smoke test on the real API/DB with dev-only fake providers. Synthetic demo show (`data/demo`) + spoiler eval sweep (`tests/test_demo_eval.py`) in place; `/clean-pass` run, no dead code found.
 
 ## Layout
 
@@ -42,10 +34,12 @@ real API/DB with dev-only fake providers. Synthetic demo show
     `dependency_overrides`)
   - `alembic/versions/0001_enable_pgvector.py`,
     `0002_initial_schema.py`; `alembic/env.py` uses `Base.metadata`
+  - `live_eval.py` (apps/api root) — opt-in live Voyage/Anthropic eval CLI
+    over Harbor Lights, dry-run default; paid calls only with `--run`
   - `tests/` — health, models, config, subtitles, chunking, embeddings,
-    ingestion, retrieval, answering/endpoints, demo spoiler-eval sweep
-    (DB tests skip when Postgres is unreachable); fixtures under
-    `tests/fixtures/`
+    ingestion, retrieval, answering/endpoints, demo spoiler-eval sweep,
+    live-eval case-data validation (DB tests skip when Postgres is
+    unreachable); fixtures under `tests/fixtures/`
 - `apps/web/` — TanStack Start (React, Vite), package name `web`
   - `src/routes/__root.tsx`; `src/routes/index.tsx` — Q&A home: API
     status, cascading show/season/episode selects (auto-selects first),
@@ -123,6 +117,10 @@ viewer position (`POSITIONS`, incl. end−1/end pairs): allowed chunks must
 be cited and appear in the prompt's CONTEXT section; denied chunks must
 yield the insufficient-context answer with zero model calls. Questions
 are chunk texts verbatim (fake embedder grounds only on exact match), so the sweep measures cutoff exclusion of the target chunk, not semantics or multi-chunk prompt leakage (covered by `test_answering.py`'s `max_distance=2.0` cases and `test_retrieval.py`'s filter-before-LIMIT canaries). It also asserts demo episode titles never appear in `/shows`.
+The live counterpart (`live_eval.py`, natural questions, real providers,
+opt-in `--run`) re-ingests as `harbor-lights-live` and checks citations,
+prompt CONTEXT, and answer markers per case, printing top retrieval
+distances to judge `MAX_CONTEXT_DISTANCE` on real vectors.
 
 ## Canonical commands
 
@@ -131,13 +129,12 @@ files in sync. Step 4 additions: `pnpm --filter web exec playwright
 install chromium` (once) and `pnpm --filter web test:e2e` (smoke; needs
 db up + migrations — Playwright starts the API with `FAKE_PROVIDERS=1`
 and the web dev server, and seeds via the ingest CLI). Step 5 addition:
-`uv run pytest tests/test_demo_eval.py -v` (inside `apps/api`; demo
-ingest commands in `data/demo/README.md`).
+`uv run pytest tests/test_demo_eval.py -v` and live eval
+`uv run python -m live_eval` / `--run` (inside `apps/api`; demo ingest
+commands in `data/demo/README.md`).
 
 ## Open TODOs
 
-- Optional: a live-provider evaluation (real Voyage/Anthropic) — not
-  built; the demo sweep measures the cutoff with fakes, not semantics.
 - Deferred audit notes (non-blocking, from Step 3 review): redundant
   show lookup per ask (`answering.py` + `retrieval.py` both select the
   show by slug); provider dependencies resolve before the 404 checks, so

@@ -42,3 +42,9 @@ Sweeps every demo chunk: at `end_sec` the chunk is retrievable and cited;
 one second earlier (same episode) neither the chunk nor its text reaches
 the prompt/model; earlier-episode secrets are allowed from the next
 episode's first second.
+
+Live-provider counterpart (natural questions, real Voyage/Anthropic,
+paid calls, opt-in): from `apps/api`, `uv run python -m live_eval` for
+the dry-run plan, then `uv run python -m live_eval --run` once
+`VOYAGE_API_KEY`/`ANTHROPIC_API_KEY` are set in the root `.env`. It
+re-ingests this demo as `harbor-lights-live` with real embeddings.

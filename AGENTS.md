@@ -102,6 +102,8 @@ API, inside `apps/api`:
     uv run mypy .
     uv run pytest              # single test: uv run pytest tests/test_health.py::test_health_ok_when_db_answers -xvs
     uv run pytest tests/test_demo_eval.py -v   # spoiler eval sweep over data/demo (db up)
+    uv run python -m live_eval                 # live-provider eval plan (dry-run; no network)
+    uv run python -m live_eval --run           # PAID Voyage/Anthropic calls; needs keys in root .env + db up
 
 Database / migrations:
 
