@@ -1,0 +1,22 @@
+WEBVTT - synthetic fixture
+X-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:0
+
+NOTE This is a comment.
+It can span lines.
+
+STYLE
+::cue { color: yellow; }
+
+REGION
+id:bottom
+
+intro
+00:00:01.000 --> 00:00:03.500 line:90% align:start
+<v Narrator>Welcome to
+the demo.
+
+00:04.000 --> 00:06.000
+Short <00:00:05.000>form timestamp with <b>bold</b> text.
+
+00:01:00.000 --> 00:01:02.500 position:50%
+After an hour.

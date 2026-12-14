@@ -5,9 +5,10 @@ the repo. Maintained via the `codemap` skill; keep it factual and < ~150 lines.
 
 ## Status
 
-Steps 0a–0c done and verified on 2026-12-14: API serves a DB-pinging
-`/health`, schema and Alembic migrations are in place, and the web home
-route calls the API. No ingestion, retrieval, or `/ask` yet.
+Steps 0a–1 done and verified on 2026-12-14: API serves a DB-pinging
+`/health`, schema and Alembic migrations are in place, the web home
+route calls the API, and subtitle ingestion parses `.srt`/`.vtt` into
+chunks with embeddings. No retrieval or `/ask` yet.
 
 ## Layout
 
@@ -17,9 +18,18 @@ route calls the API. No ingestion, retrieval, or `/ask` yet.
     `EMBEDDING_MODEL`/`EMBEDDING_DIMENSIONS` constants
   - `app/db.py` — engine, `SessionLocal`, `ping_db()`
   - `app/models.py` — `Base`, Show, Season, Episode, Cue, Chunk
+  - `app/subtitles.py` — SRT/VTT parser (`parse_file`, `ParsedCue`)
+  - `app/chunking.py` — `chunk_cues`, `ChunkingConfig` (gap 1.5s,
+    duration 30s, 500 chars); `end_sec` = last cue end
+  - `app/embeddings.py` — `Embedder` Protocol, `FakeEmbedder` (offline),
+    `VoyageEmbedder` (httpx, document/query input types)
+  - `app/ingestion.py` — `ingest_episode`, per-episode delete-and-insert
+  - `app/ingest.py` — `python -m app.ingest` CLI (`--fake-embedder`)
   - `alembic/versions/0001_enable_pgvector.py`,
     `0002_initial_schema.py`; `alembic/env.py` uses `Base.metadata`
-  - `tests/` — `test_health.py`, `test_models.py`
+  - `tests/` — health, models, config, subtitles, chunking, embeddings,
+    ingestion (DB tests skip when Postgres is unreachable); fixtures under
+    `tests/fixtures/`
 - `apps/web/` — TanStack Start (React, Vite), package name `web`
   - `src/routes/__root.tsx`, `src/routes/index.tsx` (home + API status)
   - `src/lib/api.ts` (`fetchHealth`, `VITE_API_URL`), `src/lib/api.test.ts`
@@ -47,7 +57,10 @@ route calls the API. No ingestion, retrieval, or `/ask` yet.
 ## Embeddings
 
 - Voyage `voyage-4-lite`, 1024 dims requested explicitly; document vs query
-  input types. Constants in `app/config.py`.
+  input types. Constants in `app/config.py`. Tests use `FakeEmbedder` and
+  `httpx.MockTransport`; never a paid API call.
+- Ingestion replaces one episode's cues/chunks atomically, so re-running a
+  file is idempotent; show/season/episode are upserted by slug/number.
 - Changing model/dimensions = migration + full re-embed; retrieval must
   reject embeddings from other models (`chunks.embedding_model`).
 - Embedder/AnswerModel interfaces come with fake implementations for offline
@@ -68,9 +81,6 @@ files in sync.
 
 ## Open TODOs
 
-- Step 1: subtitle ingestion (`.srt`/`.vtt` parser, gap-based chunker with
-  tunable constants, Voyage embeddings, idempotent re-ingest) via the
-  `ingestion-builder` subagent.
 - Step 2: retrieval tests first (`/tdd-cutoff`), SQL cutoff before ranking,
   spoiler-auditor review.
 - Step 3: `POST /ask` (+ read endpoints for the episode picker), cutoff

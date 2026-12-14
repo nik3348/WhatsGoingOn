@@ -1,0 +1,2 @@
+# This fixture intentionally keeps CRLF line endings and a UTF-8 BOM.
+crlf.srt binary

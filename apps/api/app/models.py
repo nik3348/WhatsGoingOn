@@ -83,7 +83,7 @@ class Episode(Base):
         back_populates="episode", cascade="all, delete-orphan"
     )
     chunks: Mapped[list["Chunk"]] = relationship(
-        back_populates="episode", cascade="all, delete-orphan"
+        back_populates="episode_row", cascade="all, delete-orphan"
     )
 
 

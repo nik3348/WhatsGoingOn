@@ -24,6 +24,23 @@ once the database answers.
     uv run mypy .
     uv run pytest
 
+## Subtitle ingestion
+
+Put real `.srt`/`.vtt` files in the repo-root `data/raw/` directory
+(gitignored). Synthetic fixtures used by tests live in `tests/fixtures/`.
+
+From `apps/api`, ingest one episode:
+
+    uv run python -m app.ingest ../../data/raw/ep01.srt \
+        --show-slug demo --show-title "Demo Show" \
+        --season 1 --episode 1 --episode-title "Pilot"
+
+Add `--fake-embedder` for an offline run with deterministic 1024-dim
+vectors (no Voyage call). Real ingestion reads `VOYAGE_API_KEY` from the
+environment (see the root `.env.example`). Re-running for the same
+show/season/episode replaces that episode's cues and chunks atomically, so
+it is safe to re-ingest.
+
 ## Migrations
 
     uv run alembic revision --autogenerate -m "<message>"
