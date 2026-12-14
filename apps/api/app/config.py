@@ -33,6 +33,9 @@ ANSWER_MODEL = "claude-haiku-5-5"
 class Settings:
     database_url: str
     web_origin: str
+    # Dev-only: swap Voyage/Anthropic for deterministic fakes so the web UI
+    # can be exercised without provider keys. Never enable in production.
+    fake_providers: bool = False
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -44,6 +47,7 @@ class Settings:
         return cls(
             database_url=f"postgresql+psycopg://{user}:{password}@{host}:{port}/{db}",
             web_origin=os.getenv("WEB_ORIGIN", "http://localhost:3000"),
+            fake_providers=os.getenv("FAKE_PROVIDERS", "") == "1",
         )
 
 

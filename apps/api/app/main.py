@@ -1,5 +1,7 @@
 """FastAPI entrypoint: `uv run uvicorn app.main:app --reload`."""
 
+import logging
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -9,6 +11,11 @@ from app.config import get_settings
 from app.db import ping_db
 
 app = FastAPI(title="What Is Going On API")
+if get_settings().fake_providers:
+    logging.getLogger(__name__).warning(
+        "FAKE_PROVIDERS=1: using deterministic fake embedder/answer model "
+        "(dev only — never enable in production)"
+    )
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[get_settings().web_origin],

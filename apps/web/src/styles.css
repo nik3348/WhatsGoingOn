@@ -11,3 +11,49 @@ main {
   width: min(42rem, calc(100% - 2rem));
   margin: 4rem auto;
 }
+
+form {
+  display: grid;
+  gap: 1rem;
+}
+
+.field {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.field label {
+  font-weight: 600;
+}
+
+.field select,
+.field input,
+.field textarea {
+  width: 100%;
+  padding: 0.5rem;
+  font: inherit;
+}
+
+button {
+  justify-self: start;
+  padding: 0.5rem 1.25rem;
+  font: inherit;
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.error-text {
+  color: #b00020;
+  margin: 0;
+}
+
+.answer-panel {
+  margin-top: 2rem;
+  padding: 1rem;
+  border: 1px solid #888;
+  border-radius: 0.5rem;
+}

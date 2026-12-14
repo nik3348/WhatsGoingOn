@@ -14,10 +14,12 @@ from app.answering import (
     AnswerModel,
     AnthropicAnswerModel,
     EpisodeNotFoundError,
+    FakeAnswerModel,
     answer_question,
 )
+from app.config import get_settings
 from app.db import get_db
-from app.embeddings import Embedder, VoyageEmbedder
+from app.embeddings import Embedder, FakeEmbedder, VoyageEmbedder
 from app.models import Season, Show
 from app.retrieval import ShowNotFoundError
 
@@ -69,8 +71,14 @@ class ShowSummary(BaseModel):
     seasons: list[SeasonSummary]
 
 
+FAKE_ANSWER_TEXT = "Fake answer: the retrieved context answers the question."
+
+
 def get_embedder() -> Iterator[Embedder]:
     """Per-request Voyage client; overridden with a fake in tests."""
+    if get_settings().fake_providers:
+        yield FakeEmbedder()
+        return
     try:
         embedder = VoyageEmbedder()
     except RuntimeError as exc:
@@ -85,6 +93,9 @@ def get_embedder() -> Iterator[Embedder]:
 
 def get_answer_model() -> Iterator[AnswerModel]:
     """Per-request Claude client; overridden with a fake in tests."""
+    if get_settings().fake_providers:
+        yield FakeAnswerModel(answer=FAKE_ANSWER_TEXT)
+        return
     try:
         model = AnthropicAnswerModel()
     except RuntimeError as exc:
