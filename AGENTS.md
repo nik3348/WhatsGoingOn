@@ -60,7 +60,12 @@ A chunk is retrievable only within the viewer's show AND iff:
   baked into `chunks.embedding vector(1024)`.
 - Changing model or dimensions = migration + full re-embed. Retrieval must
   reject query embeddings from any other model (`chunks.embedding_model`).
-- Answers: Anthropic Haiku-class model (exact ID confirmed at Step 3).
+- Answers: Anthropic `claude-haiku-5-5` via the Messages API (httpx);
+  `ANSWER_MODEL` in `app/config.py`. Answers are grounded only in the
+  retrieved, cutoff-filtered chunks; citations mirror those chunks.
+- `/ask` returns a fixed "not available yet" answer without calling the
+  model when no allowed chunk is within `MAX_CONTEXT_DISTANCE`
+  (`app/answering.py`); the threshold is relevance-only, never the cutoff.
 - Put both behind `Embedder`/`AnswerModel` interfaces with fakes for tests;
   no test may call a paid API.
 

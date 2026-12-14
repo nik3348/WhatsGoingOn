@@ -41,6 +41,32 @@ environment (see the root `.env.example`). Re-running for the same
 show/season/episode replaces that episode's cues and chunks atomically, so
 it is safe to re-ingest.
 
+## HTTP API
+
+- `GET /health` — readiness (503 until the database answers).
+- `GET /shows` — shows → seasons → episodes for the picker (numbers only;
+  no episode titles, chunk text, or timestamps).
+- `POST /ask` — grounded, spoiler-free answer:
+
+    curl -s http://localhost:8000/ask -H 'content-type: application/json' -d '{
+      "show_slug": "demo",
+      "season": 1,
+      "episode": 1,
+      "timestamp_sec": 600,
+      "question": "Who did it?"
+    }'
+
+  The cutoff is computed server-side from `season`/`episode`/
+  `timestamp_sec`; only chunks ending at or before it are retrieved. The
+  response echoes the cutoff and lists cited chunk ranges
+  (`citations`). If nothing allowed is relevant enough, it returns
+  `insufficient_context: true` with a fixed "not available yet" answer
+  and makes no model call.
+
+`/ask` needs `VOYAGE_API_KEY` (query embedding) and `ANTHROPIC_API_KEY`
+(answer model, `claude-haiku-5-5`). Missing keys produce 503, never an
+ungrounded answer.
+
 ## Migrations
 
     uv run alembic revision --autogenerate -m "<message>"
