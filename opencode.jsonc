@@ -1,0 +1,36 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  // Format files after write/edit/patch (built-in formatters).
+  "formatter": true,
+  // Ordered rules; last matching rule wins, so broad defaults come first.
+  "permissions": [
+    { "action": "shell", "resource": "*", "effect": "ask" },
+    { "action": "shell", "resource": "git status *", "effect": "allow" },
+    { "action": "shell", "resource": "git diff *", "effect": "allow" },
+    { "action": "shell", "resource": "git log *", "effect": "allow" },
+    { "action": "shell", "resource": "uv run pytest *", "effect": "allow" },
+    { "action": "shell", "resource": "pnpm --filter web test *", "effect": "allow" },
+    { "action": "shell", "resource": "uv run alembic upgrade *", "effect": "ask" },
+    { "action": "shell", "resource": "git push *", "effect": "deny" },
+    { "action": "shell", "resource": "rm -rf *", "effect": "deny" },
+    { "action": "shell", "resource": "docker compose down -v *", "effect": "deny" },
+    { "action": "read", "resource": "*.env", "effect": "ask" },
+    { "action": "read", "resource": "*.env.example", "effect": "allow" },
+    { "action": "skill", "resource": "*", "effect": "allow" }
+  ],
+  // Only MCP servers this repo actually needs.
+  // context7: library docs (TanStack Start, FastAPI, pgvector).
+  // playwright: web UI checks. No database MCP by design (see AGENTS.md).
+  "mcp": {
+    "servers": {
+      "context7": {
+        "type": "remote",
+        "url": "https://mcp.context7.com/mcp"
+      },
+      "playwright": {
+        "type": "local",
+        "command": ["pnpm", "dlx", "@playwright/mcp"]
+      }
+    }
+  }
+}

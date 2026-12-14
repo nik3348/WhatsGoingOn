@@ -1,0 +1,19 @@
+"""FastAPI entrypoint: `uv run uvicorn app.main:app --reload`."""
+
+from fastapi import FastAPI
+from fastapi.responses import JSONResponse
+
+from app.db import ping_db
+
+app = FastAPI(title="What Is Going On API")
+
+
+@app.get("/health")
+def health() -> JSONResponse:
+    """Readiness probe: 200 only when the database answers."""
+    if ping_db():
+        return JSONResponse(content={"status": "ok", "db": "ok"})
+    return JSONResponse(
+        status_code=503,
+        content={"status": "error", "db": "unavailable"},
+    )
