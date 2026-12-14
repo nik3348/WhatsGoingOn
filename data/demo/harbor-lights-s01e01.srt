@@ -1,0 +1,31 @@
+1
+00:00:00,000 --> 00:00:08,000
+MARA: Lamp lit, log written. Another quiet night on Gull Rock.
+
+2
+00:00:09,000 --> 00:00:17,000
+MARA: Storm last night tore a shutter loose, but the light held.
+
+3
+00:00:25,000 --> 00:00:33,000
+FINN: (calling from the jetty) Mara? It's me. Finn.
+
+4
+00:00:34,000 --> 00:00:42,000
+MARA: Finn? Nobody told me you were coming home.
+
+5
+00:00:50,000 --> 00:00:58,000
+FINN: I signed the manifest as Frank Ellis. No one must know.
+
+6
+00:00:59,000 --> 00:01:07,000
+FINN: If Captain Rye learns my real name, he'll bar me from the ferry.
+
+7
+00:01:15,000 --> 00:01:23,000
+ADA: (by radio) Ferry's cancelled till Thursday. Harbor's fogbound.
+
+8
+00:01:24,000 --> 00:01:32,000
+MARA: Then you'll stay in the spare bunk. But Finn — rules.

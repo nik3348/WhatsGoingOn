@@ -1,0 +1,31 @@
+1
+00:00:00,000 --> 00:00:08,000
+MARA: You signed as Frank Ellis. Start explaining, brother.
+
+2
+00:00:09,000 --> 00:00:17,000
+FINN: I owed money in Port Crane. A false name bought me passage.
+
+3
+00:00:25,000 --> 00:00:33,000
+ADA: The harbor ledger's missing a page from the storm night.
+
+4
+00:00:34,000 --> 00:00:42,000
+TOM: Ledgers don't walk off. Mind your own station, Ada.
+
+5
+00:00:50,000 --> 00:00:58,000
+ADA: I compared the handwriting. Tom forged the ledger entries.
+
+6
+00:00:59,000 --> 00:01:07,000
+ADA: He added a delivery that never reached the island.
+
+7
+00:01:15,000 --> 00:01:23,000
+MARA: Then we keep this quiet until the fog lifts.
+
+8
+00:01:24,000 --> 00:01:32,000
+FINN: Quiet is how this started, Mara.

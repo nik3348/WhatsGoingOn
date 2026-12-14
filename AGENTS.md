@@ -7,7 +7,9 @@ never reveal anything from later than that point.
 ## Stack and layout
 
 - `apps/web` — TanStack Start (React, Vite; pnpm workspace package `web`).
-  Dev server http://localhost:3000; home route calls the API `/health`.
+  Dev server http://localhost:3000; home route is the Q&A UI (picker from
+  `/shows`, mm:ss timestamp, question, answer panel with cutoff +
+  citations) plus an API `/health` status.
 - `apps/api` — FastAPI, SQLAlchemy 2 (sync, psycopg), Alembic, uv.
   Entrypoint `app.main:app`; models in `app/models.py`.
 - PostgreSQL + pgvector via Docker Compose (service `db`,
@@ -16,6 +18,9 @@ never reveal anything from later than that point.
   pinned in root `package.json`). Root is a pnpm workspace (`apps/*`).
 - Ingestion v1: `.srt`/`.vtt` cues only → small gap-based chunks (tunable
   constants, not hardcoded) → embeddings in pgvector.
+- `data/demo/` — synthetic "Harbor Lights" demo show (invented SRTs,
+  S1E1/S1E2/S2E1, one secret per episode) + README with ingest commands.
+  `apps/api/tests/test_demo_eval.py` sweeps it for spoiler leakage.
 
 ## Spoiler invariant (non-negotiable)
 
@@ -68,6 +73,12 @@ A chunk is retrievable only within the viewer's show AND iff:
   (`app/answering.py`); the threshold is relevance-only, never the cutoff.
 - Put both behind `Embedder`/`AnswerModel` interfaces with fakes for tests;
   no test may call a paid API.
+- `FAKE_PROVIDERS=1` (exact value, dev only — never production) swaps the
+  HTTP layer to `FakeEmbedder`/`FakeAnswerModel` for the Playwright smoke
+  test; startup logs a warning. FakeEmbedder hashes full text, so it only
+  grounds when the query exactly equals a chunk's text — the e2e seed and
+  the demo eval sweep rely on that. Tests normally use
+  `dependency_overrides` instead.
 
 ## Canonical commands (verified 2026-12-14)
 
@@ -78,6 +89,8 @@ Web, from repo root:
     pnpm --filter web lint
     pnpm --filter web typecheck
     pnpm --filter web test     # single file: pnpm --filter web test src/lib/api.test.ts
+    pnpm --filter web exec playwright install chromium   # once; browser downloads outside the repo
+    pnpm --filter web test:e2e # smoke: db up + migrations applied; Playwright starts API (FAKE_PROVIDERS=1) + web, seeds e2e fixture via ingest CLI
     pnpm --filter web build    # regenerates src/routeTree.gen.ts (committed)
 
 API, inside `apps/api`:
@@ -88,6 +101,7 @@ API, inside `apps/api`:
     uv run ruff format --check .
     uv run mypy .
     uv run pytest              # single test: uv run pytest tests/test_health.py::test_health_ok_when_db_answers -xvs
+    uv run pytest tests/test_demo_eval.py -v   # spoiler eval sweep over data/demo (db up)
 
 Database / migrations:
 

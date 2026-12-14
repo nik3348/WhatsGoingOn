@@ -5,17 +5,23 @@ the repo. Maintained via the `codemap` skill; keep it factual and < ~150 lines.
 
 ## Status
 
-Steps 0a–3 done and verified on 2026-12-14: API serves `/health`,
+Steps 0a–5 done and verified on 2026-12-14: API serves `/health`,
 `/shows`, and spoiler-bounded `/ask`; schema/migrations, ingestion,
 retrieval, grounded answers with citations, and deterministic
-insufficient-context responses are in place. The web app still shows only
-an API status check — no Q&A UI yet.
+insufficient-context responses are in place. The web app has the Q&A UI
+(picker from `/shows`, mm:ss timestamp, question, answer panel with
+server-echoed cutoff + citations) and a Playwright smoke test on the
+real API/DB with dev-only fake providers. Synthetic demo show
+(`data/demo`) + spoiler eval sweep (`tests/test_demo_eval.py`) in place;
+`/clean-pass` run, no dead code found.
 
 ## Layout
 
 - `apps/api/` — FastAPI (uv, Python 3.13, sync SQLAlchemy + psycopg)
-  - `app/main.py` — app factory, CORS (`WEB_ORIGIN`), `GET /health`
-  - `app/config.py` — `Settings` from `POSTGRES_*`/`WEB_ORIGIN`;
+  - `app/main.py` — app factory, CORS (`WEB_ORIGIN`), `GET /health`;
+    warns at startup when `FAKE_PROVIDERS=1`
+  - `app/config.py` — `Settings` from `POSTGRES_*`/`WEB_ORIGIN`/
+    `FAKE_PROVIDERS` (exact `"1"`, dev only);
     `EMBEDDING_MODEL`/`EMBEDDING_DIMENSIONS`/`ANSWER_MODEL` constants
   - `app/db.py` — engine, `SessionLocal`, `ping_db()`
   - `app/models.py` — `Base`, Show, Season, Episode, Cue, Chunk
@@ -32,21 +38,33 @@ an API status check — no Q&A UI yet.
     `MAX_CONTEXT_DISTANCE` insufficient-context path, `AnswerModel` +
     `FakeAnswerModel` + `AnthropicAnswerModel` (`claude-haiku-5-5`)
   - `app/api.py` — `POST /ask`, `GET /shows`, request/response schemas,
-    provider dependencies (overridden with fakes in tests)
+    provider dependencies (fakes via `FAKE_PROVIDERS=1` or test
+    `dependency_overrides`)
   - `alembic/versions/0001_enable_pgvector.py`,
     `0002_initial_schema.py`; `alembic/env.py` uses `Base.metadata`
   - `tests/` — health, models, config, subtitles, chunking, embeddings,
-    ingestion, retrieval, answering/endpoints (DB tests skip when Postgres
-    is unreachable); fixtures under `tests/fixtures/`
+    ingestion, retrieval, answering/endpoints, demo spoiler-eval sweep
+    (DB tests skip when Postgres is unreachable); fixtures under
+    `tests/fixtures/`
 - `apps/web/` — TanStack Start (React, Vite), package name `web`
-  - `src/routes/__root.tsx`, `src/routes/index.tsx` (home + API status)
-  - `src/lib/api.ts` (`fetchHealth`, `VITE_API_URL`), `src/lib/api.test.ts`
+  - `src/routes/__root.tsx`; `src/routes/index.tsx` — Q&A home: API
+    status, cascading show/season/episode selects (auto-selects first),
+    mm:ss timestamp, question, answer panel (server cutoff + citations)
+  - `src/lib/api.ts` (`fetchHealth`/`fetchShows`/`askQuestion`,
+    `ApiError`, `VITE_API_URL`), `src/lib/api.test.ts`
+  - `src/lib/timestamp.ts` (`parseMmSs`/`formatMmSs`, mirroring the
+    server's flooring `format_timestamp`), `timestamp.test.ts`
+  - `playwright.config.ts` + `e2e/smoke.spec.ts` (grounded,
+    insufficient-context, invalid-timestamp) + `e2e/global-setup.ts`
+    (seeds `e2e/fixtures/demo.srt` via `app.ingest --fake-embedder`;
+    the cue text is exactly the smoke question so fake vectors match)
   - `src/routeTree.gen.ts` — generated on dev/build, committed
   - `vitest.config.ts`, ESLint/Prettier configs
   - Dev server http://localhost:3000
 - Root: `docker-compose.yml` (service `db`, pgvector/pgvector:pg17, volume
   `pgdata`), `package.json` + `pnpm-workspace.yaml` (apps/*), `.env.example`,
   `AGENTS.md`, `.opencode/`.
+- `data/demo/` — synthetic "Harbor Lights" show (S1E1, S1E2, S2E1; invented dialogue, 4 chunks/episode, one secret per episode) + README with ingest commands.
 
 ## Schema (PostgreSQL + pgvector)
 
@@ -97,19 +115,34 @@ calling the model. `POST /ask` computes the cutoff from the request and
 echoes it; `GET /shows` exposes only the show slug/title and season/episode
 numbers — no episode titles, chunk text, or timestamps.
 
+## Demo evaluation
+
+`tests/test_demo_eval.py` ingests `data/demo` with `FakeEmbedder` under a
+throwaway slug (plus an other-show canary chunk) and sweeps every chunk ×
+viewer position (`POSITIONS`, incl. end−1/end pairs): allowed chunks must
+be cited and appear in the prompt's CONTEXT section; denied chunks must
+yield the insufficient-context answer with zero model calls. Questions
+are chunk texts verbatim (fake embedder grounds only on exact match), so the sweep measures cutoff exclusion of the target chunk, not semantics or multi-chunk prompt leakage (covered by `test_answering.py`'s `max_distance=2.0` cases and `test_retrieval.py`'s filter-before-LIMIT canaries). It also asserts demo episode titles never appear in `/shows`.
+
 ## Canonical commands
 
 See `AGENTS.md` → "Canonical commands" (verified 2026-12-14); keep the two
-files in sync.
+files in sync. Step 4 additions: `pnpm --filter web exec playwright
+install chromium` (once) and `pnpm --filter web test:e2e` (smoke; needs
+db up + migrations — Playwright starts the API with `FAKE_PROVIDERS=1`
+and the web dev server, and seeds via the ingest CLI). Step 5 addition:
+`uv run pytest tests/test_demo_eval.py -v` (inside `apps/api`; demo
+ingest commands in `data/demo/README.md`).
 
 ## Open TODOs
 
-- Step 4: web UI (show/episode picker, mm:ss timestamp, question box,
-  answer panel with cutoff + citations, Playwright smoke test) against
-  `/shows` and `/ask`.
-- Step 4: web UI (show/episode picker, mm:ss timestamp, answer panel with
-  cutoff + citations, Playwright smoke test).
-- Step 5: synthetic demo show, spoiler evaluation cases, `/clean-pass`,
-  codemap checkpoint.
+- Optional: a live-provider evaluation (real Voyage/Anthropic) — not
+  built; the demo sweep measures the cutoff with fakes, not semantics.
+- Deferred audit notes (non-blocking, from Step 3 review): redundant
+  show lookup per ask (`answering.py` + `retrieval.py` both select the
+  show by slug); provider dependencies resolve before the 404 checks, so
+  a keyless deployment returns 503 even for an unknown show. Note
+  `FAKE_PROVIDERS=1` masks that divergence in dev (fakes never 503, so
+  unknown show ⇒ 404 there vs 503 keyless-real).
 - Add an ANN index only when data volume justifies it; revisit chunk
   constants and the pgvector index choice then.
