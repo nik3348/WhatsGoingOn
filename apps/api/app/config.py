@@ -20,6 +20,7 @@ EMBEDDING_DIMENSIONS = 1024
 @dataclass(frozen=True)
 class Settings:
     database_url: str
+    web_origin: str
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -29,7 +30,8 @@ class Settings:
         port = os.getenv("POSTGRES_PORT", "5432")
         db = os.getenv("POSTGRES_DB", "whatsgoingon")
         return cls(
-            database_url=f"postgresql+psycopg://{user}:{password}@{host}:{port}/{db}"
+            database_url=f"postgresql+psycopg://{user}:{password}@{host}:{port}/{db}",
+            web_origin=os.getenv("WEB_ORIGIN", "http://localhost:3000"),
         )
 
 

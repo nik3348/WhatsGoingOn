@@ -24,3 +24,11 @@ def test_health_503_when_db_down(monkeypatch):
 
     assert response.status_code == 503
     assert response.json() == {"status": "error", "db": "unavailable"}
+
+
+def test_health_allows_web_origin(monkeypatch):
+    monkeypatch.setattr(main_module, "ping_db", lambda: True)
+
+    response = client.get("/health", headers={"Origin": "http://localhost:3000"})
+
+    assert response.headers["access-control-allow-origin"] == "http://localhost:3000"

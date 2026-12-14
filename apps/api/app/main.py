@@ -1,11 +1,19 @@
 """FastAPI entrypoint: `uv run uvicorn app.main:app --reload`."""
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from app.config import get_settings
 from app.db import ping_db
 
 app = FastAPI(title="What Is Going On API")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[get_settings().web_origin],
+    allow_methods=["GET", "POST"],
+    allow_headers=["*"],
+)
 
 
 @app.get("/health")
