@@ -17,10 +17,12 @@ Your pipeline: parse `.srt`/`.vtt` files into cues → group cues into scene
 chunks → embed chunks → index in pgvector. Hard requirements:
 
 - Every chunk stores `season`, `episode`, `start_sec`, and `end_sec`;
-  chunks never span episode boundaries, and `end_sec` is the end of the last
-  cue in the chunk (the retrieval cutoff depends on it — see AGENTS.md).
+  chunks never span episode boundaries. `end_sec` is the **maximum** cue end
+  in the chunk (not just the last cue in file order), so overlapping or
+  out-of-order cues can never understate the retrieval cutoff — see
+  AGENTS.md.
 - Preserve cue timing exactly as parsed; do not round timestamps in a way
-  that moves `end_sec` earlier than the last cue's actual end.
+  that moves `end_sec` earlier than any cue's actual end.
 - Re-running ingestion for an episode is idempotent: replace that episode's
   chunks/embeddings atomically, never duplicate them.
 - Add/extend parser and chunker tests with each change, including a

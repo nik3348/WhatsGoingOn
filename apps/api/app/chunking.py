@@ -2,8 +2,10 @@
 
 A chunk never spans an episode: callers pass only one episode's cues, and
 :func:`chunk_cues` keeps no cross-call state. Each chunk's ``end_sec`` is
-the exact end of its last cue, which is the cutoff field used by
-retrieval (AGENTS.md → "Spoiler invariant").
+the **maximum** cue end in the chunk (not merely the last cue's end), so an
+overlapping or out-of-order cue can never understate the retrieval cutoff
+(AGENTS.md → "Spoiler invariant"). Cues are processed in chronological
+order; identical timings keep their relative order.
 """
 
 from __future__ import annotations
@@ -61,7 +63,7 @@ def chunk_cues(
     chunks: list[Chunk] = []
     current: list[ParsedCue] = []
 
-    for cue in cues:
+    for cue in sorted(cues, key=lambda item: (item.start_sec, item.end_sec)):
         if current and _must_split(current, cue, config):
             chunks.append(_build_chunk(current))
             current = []
@@ -78,11 +80,13 @@ def _must_split(
     config: ChunkingConfig,
 ) -> bool:
     first = current[0]
-    last = current[-1]
+    current_end = max(item.end_sec for item in current)
 
-    if cue.start_sec - last.end_sec >= config.max_gap_sec - _EPSILON:
+    if cue.start_sec - current_end >= config.max_gap_sec - _EPSILON:
         return True
-    if cue.end_sec - first.start_sec >= config.max_duration_sec - _EPSILON:
+    if max(current_end, cue.end_sec) - first.start_sec >= (
+        config.max_duration_sec - _EPSILON
+    ):
         return True
 
     joined_length = _joined_length(current)
@@ -97,7 +101,7 @@ def _joined_length(cues: Sequence[ParsedCue]) -> int:
 
 def _build_chunk(cues: Sequence[ParsedCue]) -> Chunk:
     return Chunk(
-        start_sec=cues[0].start_sec,
-        end_sec=cues[-1].end_sec,
+        start_sec=min(cue.start_sec for cue in cues),
+        end_sec=max(cue.end_sec for cue in cues),
         text="\n".join(cue.text for cue in cues),
     )

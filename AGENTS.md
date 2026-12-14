@@ -31,6 +31,9 @@ A chunk is retrievable only within the viewer's show AND iff:
 - Bound on **`end_sec`**, not `start_sec`: a chunk 590–630s leaks future
   dialogue to a viewer at 600s. `end_sec == timestamp_sec` is allowed;
   `end_sec == timestamp_sec + 1` is denied.
+- `chunks.end_sec` is the **maximum** cue end in the chunk, never merely the
+  file-order last cue: overlapping or out-of-order cues must not understate
+  it. Ingestion sorts cues by start; the chunker uses the running max end.
 - Filter in SQL **before** vector ranking and `LIMIT` — never
   retrieve-then-filter. Every retrieval path (SQL and pgvector) applies the
   same bound; a second code path without it is a bug.

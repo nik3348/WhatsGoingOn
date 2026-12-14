@@ -1,10 +1,12 @@
 """Idempotent per-episode subtitle ingestion.
 
 For one (show, season, episode) the caller supplies parsed cues and an
-:class:`~app.embeddings.Embedder`. The function embeds chunks first, then
-upserts show/season/episode by slug and number and replaces that episode's
-cues and chunks in a single database transaction. Re-running the same
-subtitle file therefore updates rows instead of duplicating them.
+:class:`~app.embeddings.Embedder`. Cues are stored in chronological order
+(``idx`` follows ``start_sec``), not document order. The function embeds
+chunks first, then upserts show/season/episode by slug and number and
+replaces that episode's cues and chunks in a single database transaction.
+Re-running the same subtitle file therefore updates rows instead of
+duplicating them.
 
 Seasons and episodes are always resolved through the show's slug, so the
 same season/episode numbers on a different show never collide.
@@ -67,7 +69,7 @@ def ingest_episode(
     if episode < 0:
         raise ValueError("episode must be non-negative")
 
-    cue_list = list(cues)
+    cue_list = sorted(cues, key=lambda cue: (cue.start_sec, cue.end_sec))
     if not cue_list:
         raise ValueError("cannot ingest an episode with no cues")
     _validate_cues(cue_list)

@@ -116,7 +116,7 @@ def test_single_cue_longer_than_max_chars_is_not_trimmed() -> None:
     assert len(chunks) == 2
 
 
-def test_chunk_end_sec_is_the_last_cue_end_exactly() -> None:
+def test_chunk_end_sec_is_the_max_cue_end_in_the_chunk() -> None:
     cues = [
         cue(10.001, 12.345, "one"),
         cue(12.5, 13.999, "two"),
@@ -127,7 +127,43 @@ def test_chunk_end_sec_is_the_last_cue_end_exactly() -> None:
     assert len(chunks) == 1
     assert chunks[0].start_sec == 10.001
     assert chunks[0].end_sec == 13.999
-    assert chunks[0].end_sec == cues[-1].end_sec
+    assert chunks[0].end_sec == max(item.end_sec for item in cues)
+
+
+def test_overlapping_long_cue_never_understates_chunk_end_sec() -> None:
+    # Overlapping cues are common in real subtitles ("previously on").
+    # The 590-640 cue outlives the 600-601 cue, so the chunk must end at
+    # 640; a viewer at 605 must not receive it.
+    config = ChunkingConfig(
+        max_gap_sec=1000.0,
+        max_duration_sec=1000.0,
+        max_chars=10_000,
+    )
+    cues = [
+        cue(590.0, 640.0, "future dialogue"),
+        cue(600.0, 601.0, "current line"),
+    ]
+
+    chunks = chunk_cues(cues, config)
+
+    assert chunks == [Chunk(590.0, 640.0, "future dialogue\ncurrent line")]
+    now = 605.0
+    assert [chunk for chunk in chunks if chunk.end_sec <= now] == []
+
+
+def test_out_of_order_cues_are_sorted_with_max_end_sec() -> None:
+    config = ChunkingConfig(
+        max_gap_sec=1000.0,
+        max_duration_sec=1000.0,
+        max_chars=10_000,
+    )
+
+    chunks = chunk_cues(
+        [cue(100.0, 110.0, "later"), cue(50.0, 60.0, "earlier")],
+        config,
+    )
+
+    assert chunks == [Chunk(50.0, 110.0, "earlier\nlater")]
 
 
 def test_empty_cue_list_produces_no_chunks() -> None:

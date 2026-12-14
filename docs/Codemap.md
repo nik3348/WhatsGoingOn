@@ -5,10 +5,11 @@ the repo. Maintained via the `codemap` skill; keep it factual and < ~150 lines.
 
 ## Status
 
-Steps 0a–1 done and verified on 2026-12-14: API serves a DB-pinging
+Steps 0a–2 done and verified on 2026-12-14: API serves a DB-pinging
 `/health`, schema and Alembic migrations are in place, the web home
-route calls the API, and subtitle ingestion parses `.srt`/`.vtt` into
-chunks with embeddings. No retrieval or `/ask` yet.
+route calls the API, subtitle ingestion parses `.srt`/`.vtt` into chunks
+with embeddings, and spoiler-bounded retrieval returns allowed chunks.
+No answer endpoint or UI flow yet.
 
 ## Layout
 
@@ -25,11 +26,13 @@ chunks with embeddings. No retrieval or `/ask` yet.
     `VoyageEmbedder` (httpx, document/query input types)
   - `app/ingestion.py` — `ingest_episode`, per-episode delete-and-insert
   - `app/ingest.py` — `python -m app.ingest` CLI (`--fake-embedder`)
+  - `app/retrieval.py` — `retrieve_chunks`, `cutoff_predicate` (show-scoped
+    SQL cutoff before ranking and `LIMIT`) and `RetrievedChunk`
   - `alembic/versions/0001_enable_pgvector.py`,
     `0002_initial_schema.py`; `alembic/env.py` uses `Base.metadata`
   - `tests/` — health, models, config, subtitles, chunking, embeddings,
-    ingestion (DB tests skip when Postgres is unreachable); fixtures under
-    `tests/fixtures/`
+    ingestion, retrieval (DB tests skip when Postgres is unreachable);
+    fixtures under `tests/fixtures/`
 - `apps/web/` — TanStack Start (React, Vite), package name `web`
   - `src/routes/__root.tsx`, `src/routes/index.tsx` (home + API status)
   - `src/lib/api.ts` (`fetchHealth`, `VITE_API_URL`), `src/lib/api.test.ts`
@@ -68,11 +71,14 @@ chunks with embeddings. No retrieval or `/ask` yet.
 
 ## Retrieval path
 
-Filter in SQL before vector ranking/`LIMIT`, show-scoped:
-`chunk.show_id == now.show_id` AND
-`(season, episode) < (now.season, now.episode)` OR same episode with
-`end_sec <= timestamp_sec`. See `AGENTS.md` → "Spoiler invariant" and the
-`spoiler-guard` skill.
+`app/retrieval.py` builds one statement: `WHERE` = show id + lexicographic
+`(season, episode)` cutoff (`end_sec <= timestamp_sec` for the current
+episode) + `embedding_model` guard, then `ORDER BY embedding <=> query`
+cosine distance, then `LIMIT` (default 8). No Python-side filtering.
+Chunk `end_sec` is the maximum cue end in the chunk, so overlapping cues
+cannot understate the cutoff. See `AGENTS.md` → "Spoiler invariant" and the
+`spoiler-guard` skill; boundary/canary tests live in
+`apps/api/tests/test_retrieval.py`.
 
 ## Canonical commands
 
@@ -81,8 +87,6 @@ files in sync.
 
 ## Open TODOs
 
-- Step 2: retrieval tests first (`/tdd-cutoff`), SQL cutoff before ranking,
-  spoiler-auditor review.
 - Step 3: `POST /ask` (+ read endpoints for the episode picker), cutoff
   server-side, grounded answers with citations, deterministic
   insufficient-context path.
