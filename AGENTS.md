@@ -69,9 +69,16 @@ A chunk is retrievable only within the viewer's show AND iff:
   baked into `chunks.embedding vector(1024)`.
 - Changing model or dimensions = migration + full re-embed. Retrieval must
   reject query embeddings from any other model (`chunks.embedding_model`).
-- Answers: Anthropic `claude-haiku-5-5` via the Messages API (httpx);
-  `ANSWER_MODEL` in `app/config.py`. Answers are grounded only in the
-  retrieved, cutoff-filtered chunks; citations mirror those chunks.
+- Answers: provider registry in `app/answering.py` behind the `AnswerModel`
+  interface (httpx). Default `deepseek-flash` via DeepSeek Chat Completions
+  (`DEEPSEEK_API_KEY`; thinking disabled, temperature 0); Anthropic
+  `claude-haiku-5-5` via the Messages API is selectable when
+  `ANTHROPIC_API_KEY` is set. `ANSWER_MODEL` (env, default `deepseek-flash`
+  in `app/config.py`) picks the unselected-request default; `GET /models`
+  advertises keyed providers for the viewer's per-question picker, and
+  `/ask` accepts an optional registry-validated `model` id (unknown → 422)
+  and echoes the resolved id. Answers are grounded only in the retrieved,
+  cutoff-filtered chunks; citations mirror those chunks.
 - `/ask` returns a fixed "not available yet" answer without calling the
   model when no allowed chunk is within `MAX_CONTEXT_DISTANCE`
   (`app/answering.py`); the threshold is relevance-only, never the cutoff.
@@ -79,7 +86,8 @@ A chunk is retrievable only within the viewer's show AND iff:
   no test may call a paid API.
 - `FAKE_PROVIDERS=1` (exact value, dev only — never production) swaps the
   HTTP layer to `FakeEmbedder`/`FakeAnswerModel` for the Playwright smoke
-  test; startup logs a warning. FakeEmbedder hashes full text, so it only
+  test (the model registry then advertises only `fake`); startup logs a
+  warning. FakeEmbedder hashes full text, so it only
   grounds when the query exactly equals a chunk's text — the e2e seed and
   the demo eval sweep rely on that. Tests normally use
   `dependency_overrides` instead.

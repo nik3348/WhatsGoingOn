@@ -1,7 +1,7 @@
 # Model Picker Design — DeepSeek Flash Default, Viewer-Selectable Answer Models
 
-Status: approved 2026-12-16 (operator picked DeepSeek Flash + viewer picker in
-chat; implementation follows in the same change).
+Status: implemented 2026-12-16 (operator picked DeepSeek Flash + viewer
+picker in chat; see `docs/superpowers/README.md` for the commit).
 Related: `docs/superpowers/plans/2026-12-16-model-picker.md`.
 
 ## 1. Intent and why

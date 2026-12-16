@@ -46,6 +46,11 @@ it is safe to re-ingest.
 - `GET /health` — readiness (503 until the database answers).
 - `GET /shows` — shows → seasons → episodes for the picker (numbers only;
   no episode titles, chunk text, or timestamps).
+- `GET /models` — answer models the UI may offer: registry entries whose
+  provider key is set (`deepseek-flash` default when `DEEPSEEK_API_KEY` is
+  set; `claude-haiku-5-5` when `ANTHROPIC_API_KEY` is set; only `fake`
+  under `FAKE_PROVIDERS=1`). `/ask` accepts an optional `model` id from
+  this list (unknown → 422) and echoes the resolved id in the response.
 - `POST /ask` — grounded, spoiler-free answer:
 
     curl -s http://localhost:8000/ask -H 'content-type: application/json' -d '{
@@ -70,10 +75,11 @@ it is safe to re-ingest.
 - `GET /auth/me` — current identity for the header UI:
   `{signed_in, sign_in_available, email, display_name}`.
 
-`/ask` needs `VOYAGE_API_KEY` (query embedding) and `ANTHROPIC_API_KEY`
-(answer model, `claude-haiku-5-5`). Missing keys produce 503, never an
-ungrounded answer. Provider failures during a question (outage, malformed
-response) also produce 503.
+`/ask` needs `VOYAGE_API_KEY` (query embedding) and at least one answer key:
+`DEEPSEEK_API_KEY` (default model `deepseek-flash`) and/or
+`ANTHROPIC_API_KEY` (`claude-haiku-5-5`); `ANSWER_MODEL` env overrides the
+default. Missing keys produce 503, never an ungrounded answer. Provider
+failures during a question (outage, malformed response) also produce 503.
 
 ## Auth (Google sign-in)
 

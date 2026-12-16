@@ -13,8 +13,8 @@ Steps 0a–5 done and verified on 2026-12-14: API serves `/health`, `/shows`, an
   - `app/main.py` — app factory, CORS (`WEB_ORIGIN`), `GET /health`;
     warns at startup when `FAKE_PROVIDERS=1`
   - `app/config.py` — `Settings` from `POSTGRES_*`/`WEB_ORIGIN`/
-    `FAKE_PROVIDERS` (exact `"1"`, dev only);
-    `EMBEDDING_MODEL`/`EMBEDDING_DIMENSIONS`/`ANSWER_MODEL` constants
+    `FAKE_PROVIDERS` (exact `"1"`, dev only)/`ANSWER_MODEL` (default
+    `deepseek-flash`); `EMBEDDING_MODEL`/`EMBEDDING_DIMENSIONS` constants
   - `app/db.py` — engine, `SessionLocal`, `ping_db()`
   - `app/models.py` — `Base`, Show, Season, Episode, Cue, Chunk, User,
     AuthSession, OAuthState, AskUsage
@@ -29,10 +29,15 @@ Steps 0a–5 done and verified on 2026-12-14: API serves `/health`, `/shows`, an
     SQL cutoff before ranking and `LIMIT`) and `RetrievedChunk`
   - `app/answering.py` — `answer_question`, prompt building,
     `MAX_CONTEXT_DISTANCE` insufficient-context path, `AnswerModel` +
-    `FakeAnswerModel` + `AnthropicAnswerModel` (`claude-haiku-5-5`)
-  - `app/api.py` — `POST /ask`, `GET /shows`, request/response schemas,
-    provider dependencies (fakes via `FAKE_PROVIDERS=1` or test
-    `dependency_overrides`); `/ask` enforces daily allowances first
+    provider registry (`ANSWER_PROVIDERS`: `deepseek-flash` default via
+    `DeepSeekAnswerModel`, `claude-haiku-5-5` via `AnthropicAnswerModel`;
+    `advertised_answer_providers` keyed by env key, `fake` under
+    `FAKE_PROVIDERS=1`) + `FakeAnswerModel`
+  - `app/api.py` — `POST /ask` (optional registry-validated `model`, echoes
+    resolved id), `GET /models`, `GET /shows`, request/response schemas,
+    provider dependencies (`get_answer_models` resolver; fakes via
+    `FAKE_PROVIDERS=1` or test `dependency_overrides`);
+    `/ask` enforces daily allowances first
   - `app/auth.py` — Google OAuth client (`GoogleOAuthClient`, httpx),
     DB sessions (`wgo_session` cookie, hashed tokens), OAuth state,
     identity resolution, Origin CSRF check, `/auth/*` routes
@@ -42,8 +47,9 @@ Steps 0a–5 done and verified on 2026-12-14: API serves `/health`, `/shows`, an
   - `alembic/versions/0001_enable_pgvector.py`,
     `0002_initial_schema.py`, `0003_auth_usage.py`; `alembic/env.py` uses
     `Base.metadata`
-  - `live_eval.py` (apps/api root) — opt-in live Voyage/Anthropic eval CLI
-    over Harbor Lights, dry-run default; paid calls only with `--run`
+  - `live_eval.py` (apps/api root) — opt-in live Voyage + answer-provider
+    eval CLI over Harbor Lights (`--model` selects registry id), dry-run
+    default; paid calls only with `--run`
   - `tests/` — health, models, config, subtitles, chunking, embeddings,
     usage counters, auth/Google client, ingestion, retrieval,
     answering/endpoints, demo spoiler-eval sweep,
@@ -52,8 +58,10 @@ Steps 0a–5 done and verified on 2026-12-14: API serves `/health`, `/shows`, an
 - `apps/web/` — TanStack Start (React, Vite), package name `web`
   - `src/routes/__root.tsx`; `src/routes/index.tsx` — Q&A home: API
     status, cascading show/season/episode selects (auto-selects first),
-    mm:ss timestamp, question, answer panel (server cutoff + citations)
-  - `src/lib/api.ts` (`fetchHealth`/`fetchShows`/`askQuestion`,
+    answer-model select (from `GET /models`, server default preselected),
+    mm:ss timestamp, question, answer panel (server cutoff + citations +
+    answering model)
+  - `src/lib/api.ts` (`fetchHealth`/`fetchShows`/`fetchModels`/`askQuestion`,
     `ApiError`, `VITE_API_URL`), `src/lib/api.test.ts`
   - `src/lib/timestamp.ts` (`parseMmSs`/`formatMmSs`, mirroring the
     server's flooring `format_timestamp`), `timestamp.test.ts`
@@ -102,6 +110,10 @@ Steps 0a–5 done and verified on 2026-12-14: API serves `/health`, `/shows`, an
   reject embeddings from other models (`chunks.embedding_model`).
 - Embedder/AnswerModel interfaces come with fake implementations for offline
   tests; no test may call a paid API.
+- Answer providers: `deepseek-flash` (Chat Completions, thinking disabled,
+  temperature 0) is the default; `claude-haiku-5-5` (Messages API) joins it
+  when keyed. Only keyed providers are advertised (`GET /models`); every
+  provider receives the identical cutoff-filtered prompt.
 
 ## Retrieval path
 
