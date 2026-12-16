@@ -25,6 +25,7 @@ test('grounded ask shows the fake answer, cutoff, and citation', async ({
   await expect(page.getByTestId('show-select')).toContainText('E2E Demo Show')
   await expect(page.getByTestId('season-select')).toHaveValue('1')
   await expect(page.getByTestId('episode-select')).toHaveValue('1')
+  await expect(page.getByTestId('model-select')).toHaveValue('fake')
 
   await page.getByTestId('timestamp-input').fill('10:00')
   await page.getByTestId('question-input').fill(QUESTION)
@@ -33,6 +34,7 @@ test('grounded ask shows the fake answer, cutoff, and citation', async ({
   const panel = page.getByTestId('answer-panel')
   await expect(panel).toBeVisible()
   await expect(page.getByTestId('answer-text')).toContainText('Fake answer')
+  await expect(page.getByTestId('answer-model')).toContainText('Fake (dev)')
   await expect(page.getByTestId('cutoff-line')).toContainText('E2E Demo Show')
   await expect(page.getByTestId('cutoff-line')).toContainText('S1E1')
   await expect(page.getByTestId('cutoff-line')).toContainText('10:00')

@@ -171,10 +171,17 @@ class _AnswerModelResolver:
         cached = self._cache.get(resolved)
         if cached is not None:
             return resolved, cached
-        try:
-            model = self._factories[resolved]()
-        except RuntimeError:
+        factory = self._factories.get(resolved)
+        model: AnswerModel
+        if factory is None:
+            # Unknown configured default (e.g. a typo'd ANSWER_MODEL): same
+            # deferred placeholder as a missing key, never a KeyError here.
             model = _UnconfiguredAnswerModel()
+        else:
+            try:
+                model = factory()
+            except RuntimeError:
+                model = _UnconfiguredAnswerModel()
         self._cache[resolved] = model
         return resolved, model
 

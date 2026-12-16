@@ -12,6 +12,7 @@ import {
   ApiError,
   GOOGLE_LOGIN_URL,
   askQuestion,
+  defaultModelId,
   fetchHealth,
   fetchMe,
   fetchModels,
@@ -146,8 +147,7 @@ function Home() {
       .then((data) => {
         if (!active) return
         setModelsState({ status: 'ok', data })
-        const serverDefault = data.find((model) => model.default)
-        if (serverDefault) setModelId(serverDefault.id)
+        setModelId(defaultModelId(data))
       })
       .catch((error: unknown) => {
         // Picker stays disabled; asks go out model-less (server default).

@@ -128,6 +128,15 @@ export async function fetchShows(
   return (await response.json()) as Array<ShowSummary>
 }
 
+/**
+ * Picker preselection: the server-flagged default, else the first advertised
+ * model (the configured default may not be advertised — e.g. its key is
+ * unset while another provider's is), else null.
+ */
+export function defaultModelId(models: Array<ModelSummary>): string | null {
+  return (models.find((model) => model.default) ?? models.at(0))?.id ?? null
+}
+
 /** GET /models for the model picker: server-advertised answer models. */
 export async function fetchModels(
   fetchImpl: typeof fetch = fetch,

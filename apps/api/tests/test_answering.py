@@ -1277,6 +1277,62 @@ def test_ask_endpoint_known_show_keyless_explicit_model_returns_503(
     assert response.json()["detail"] == "AI provider unavailable"
 
 
+def test_resolver_unknown_default_resolves_to_unconfigured() -> None:
+    resolver = _AnswerModelResolver(
+        factories={"deepseek-flash": lambda: FakeAnswerModel()},
+        advertised=[],
+        default_id="nope",
+    )
+
+    model_id, model = resolver.resolve(None)
+
+    assert model_id == "nope"
+    with pytest.raises(RuntimeError, match="not configured"):
+        model.complete(system="s", user="u")
+
+
+def _use_unknown_answer_model_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    _use_real_unconfigured_providers(monkeypatch)
+    monkeypatch.setenv("ANSWER_MODEL", "nope")
+    config.get_settings.cache_clear()
+
+
+def test_ask_endpoint_unknown_show_unknown_default_model_returns_404(
+    api_client: tuple[TestClient, FakeEmbedder, FakeAnswerModel],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, _, _ = api_client
+    _use_unknown_answer_model_default(monkeypatch)
+
+    response = client.post(
+        "/ask",
+        json={
+            "show_slug": "no-such-show",
+            "season": 1,
+            "episode": 1,
+            "timestamp_sec": NOW,
+            "question": QUESTION,
+        },
+    )
+
+    assert response.status_code == 404
+
+
+def test_ask_endpoint_known_show_unknown_default_model_returns_503(
+    api_client: tuple[TestClient, FakeEmbedder, FakeAnswerModel],
+    seeded: tuple[Show, FakeEmbedder],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, _, _ = api_client
+    show, _ = seeded
+    _use_unknown_answer_model_default(monkeypatch)
+
+    response = client.post("/ask", json=ask_payload(show))
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == "AI provider unavailable"
+
+
 def test_ask_endpoint_unknown_show_returns_404(
     api_client: tuple[TestClient, FakeEmbedder, FakeAnswerModel],
     db_session: Session,

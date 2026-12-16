@@ -4,6 +4,7 @@ import {
   ApiError,
   API_URL,
   askQuestion,
+  defaultModelId,
   fetchHealth,
   fetchMe,
   fetchModels,
@@ -103,6 +104,29 @@ describe('fetchModels', () => {
       status: 503,
       detail: 'database unavailable',
     })
+  })
+})
+
+describe('defaultModelId', () => {
+  it('prefers the entry flagged default', () => {
+    expect(
+      defaultModelId([
+        { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5', default: false },
+        { id: 'deepseek-flash', label: 'DeepSeek Flash', default: true },
+      ]),
+    ).toBe('deepseek-flash')
+  })
+
+  it('falls back to the first advertised model when none is flagged', () => {
+    expect(
+      defaultModelId([
+        { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5', default: false },
+      ]),
+    ).toBe('claude-haiku-5-5')
+  })
+
+  it('returns null when no models are advertised', () => {
+    expect(defaultModelId([])).toBeNull()
   })
 })
 
