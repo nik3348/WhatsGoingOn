@@ -5,8 +5,8 @@ from collections.abc import Iterator
 import pytest
 
 from app import config
-from app.answering import FakeAnswerModel
-from app.api import FAKE_ANSWER_TEXT, get_answer_model, get_embedder
+from app.answering import FAKE_ANSWER_TEXT, FakeAnswerModel
+from app.api import get_answer_models, get_embedder
 from app.config import Settings
 from app.embeddings import FakeEmbedder
 
@@ -55,13 +55,37 @@ def fake_providers_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
         config.get_settings.cache_clear()
 
 
+def test_answer_model_defaults_to_deepseek_flash(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("ANSWER_MODEL", raising=False)
+
+    assert Settings.from_env().answer_model == "deepseek-flash"
+
+
+def test_answer_model_env_override(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ANSWER_MODEL", "claude-haiku-5-5")
+
+    assert Settings.from_env().answer_model == "claude-haiku-5-5"
+
+
+def test_answer_model_blank_env_falls_back(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ANSWER_MODEL", "  ")
+
+    assert Settings.from_env().answer_model == "deepseek-flash"
+
+
 def test_provider_dependencies_yield_fakes_when_enabled(
     fake_providers_env: None,
 ) -> None:
     embedder = next(get_embedder())
-    model = next(get_answer_model())
+    resolver = next(get_answer_models())
 
     assert isinstance(embedder, FakeEmbedder)
+    model_id, model = resolver.resolve(None)
+    assert model_id == "fake"
     assert isinstance(model, FakeAnswerModel)
     assert model.answer == FAKE_ANSWER_TEXT
     assert model.complete(system="s", user="u") == FAKE_ANSWER_TEXT
@@ -77,12 +101,14 @@ def test_provider_dependencies_defer_missing_key_error_until_use(
     monkeypatch.delenv("FAKE_PROVIDERS", raising=False)
     monkeypatch.delenv("VOYAGE_API_KEY", raising=False)
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
     config.get_settings.cache_clear()
     try:
         embedder = next(get_embedder())
-        model = next(get_answer_model())
+        resolver = next(get_answer_models())
         with pytest.raises(RuntimeError, match="not configured"):
             embedder.embed_query("hello")
+        _, model = resolver.resolve(None)
         with pytest.raises(RuntimeError, match="not configured"):
             model.complete(system="s", user="u")
     finally:

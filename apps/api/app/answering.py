@@ -12,6 +12,7 @@ See AGENTS.md → "Spoiler invariant".
 from __future__ import annotations
 
 import os
+from collections.abc import Callable
 from dataclasses import dataclass
 from types import TracebackType
 from typing import Any, Final, Protocol, Self
@@ -230,9 +231,7 @@ class DeepSeekAnswerModel:
             raise RuntimeError("DeepSeek response was not valid JSON") from exc
         choices = body.get("choices") if isinstance(body, dict) else None
         if not isinstance(choices, list) or not choices:
-            raise RuntimeError(  # noqa: TRY004 — provider failures must surface as RuntimeError
-                "DeepSeek response contained no choices"
-            )
+            raise RuntimeError("DeepSeek response contained no choices")
         first = choices[0]
         message = first.get("message") if isinstance(first, dict) else None
         content = message.get("content") if isinstance(message, dict) else None
@@ -254,6 +253,65 @@ class DeepSeekAnswerModel:
         traceback: TracebackType | None,
     ) -> None:
         self.close()
+
+
+FAKE_ANSWER_TEXT = "Fake answer: the retrieved context answers the question."
+
+
+@dataclass(frozen=True)
+class AnswerProvider:
+    """One selectable answering model, advertised only when its key is set."""
+
+    id: str
+    label: str
+    env_key: str
+    factory: Callable[[], AnswerModel]
+
+
+def _fake_provider() -> AnswerProvider:
+    return AnswerProvider(
+        id="fake",
+        label="Fake (dev)",
+        env_key="",
+        factory=lambda: FakeAnswerModel(answer=FAKE_ANSWER_TEXT),
+    )
+
+
+ANSWER_PROVIDERS: tuple[AnswerProvider, ...] = (
+    AnswerProvider(
+        id="deepseek-flash",
+        label="DeepSeek Flash",
+        env_key=DEEPSEEK_API_KEY_ENV,
+        factory=lambda: DeepSeekAnswerModel(model="deepseek-flash"),
+    ),
+    AnswerProvider(
+        id="claude-haiku-5-5",
+        label="Claude Haiku 5.5",
+        env_key=ANTHROPIC_API_KEY_ENV,
+        factory=lambda: AnthropicAnswerModel(model="claude-haiku-5-5"),
+    ),
+)
+
+
+def advertised_answer_providers(*, fake: bool) -> list[AnswerProvider]:
+    """Providers the UI may offer: the fake in dev mode, else keyed ones."""
+    if fake:
+        return [_fake_provider()]
+    return [
+        provider
+        for provider in ANSWER_PROVIDERS
+        if os.environ.get(provider.env_key, "").strip()
+    ]
+
+
+def create_answer_model(model_id: str, *, fake: bool = False) -> AnswerModel:
+    """Build the client for a registry model id (key errors propagate)."""
+    if fake:
+        return _fake_provider().factory()
+    for provider in ANSWER_PROVIDERS:
+        if provider.id == model_id:
+            return provider.factory()
+    raise ValueError(f"unknown answer model: {model_id!r}")
 
 
 @dataclass(frozen=True, slots=True)

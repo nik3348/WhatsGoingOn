@@ -44,6 +44,9 @@ class Settings:
     # Dev-only: swap Voyage/Anthropic for deterministic fakes so the web UI
     # can be exercised without provider keys. Never enable in production.
     fake_providers: bool = False
+    # Default answer model when a request does not pick one (registry id in
+    # app/answering.py); ANSWER_MODEL env overrides, blank falls back.
+    answer_model: str = ANSWER_MODEL
     # Daily ask allowances (0 disables that tier). GLOBAL_DAILY_ASKS=0 removes
     # the hard spend ceiling — local dev only, unsafe when public.
     guest_daily_asks: int = 5
@@ -72,6 +75,7 @@ class Settings:
             database_url=f"postgresql+psycopg://{user}:{password}@{host}:{port}/{db}",
             web_origin=os.getenv("WEB_ORIGIN", "http://localhost:3000"),
             fake_providers=os.getenv("FAKE_PROVIDERS", "") == "1",
+            answer_model=os.getenv("ANSWER_MODEL", "").strip() or ANSWER_MODEL,
             guest_daily_asks=_env_int("GUEST_DAILY_ASKS", 5),
             user_daily_asks=_env_int("USER_DAILY_ASKS", 50),
             global_daily_asks=_env_int("GLOBAL_DAILY_ASKS", 2000),

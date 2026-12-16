@@ -16,15 +16,17 @@ from app.answering import (
     ANTHROPIC_VERSION,
     INSUFFICIENT_CONTEXT_ANSWER,
     SYSTEM_PROMPT,
+    AnswerProvider,
     AnswerResult,
     AnthropicAnswerModel,
     DeepSeekAnswerModel,
     FakeAnswerModel,
+    advertised_answer_providers,
     answer_question,
     build_prompt,
     format_timestamp,
 )
-from app.api import get_answer_model, get_embedder
+from app.api import _AnswerModelResolver, get_answer_models, get_embedder
 from app.auth import create_session
 from app.config import ANSWER_MODEL, EMBEDDING_MODEL
 from app.db import SessionLocal, ping_db
@@ -607,7 +609,9 @@ def test_deepseek_client_rejects_blank_content(
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(
             200,
-            json={"choices": [{"message": {"role": "assistant", "content": blank_text}}]},
+            json={
+                "choices": [{"message": {"role": "assistant", "content": blank_text}}]
+            },
         )
 
     model = DeepSeekAnswerModel(transport=httpx.MockTransport(handler))
@@ -643,7 +647,9 @@ def test_providers_receive_identical_prompt(
 
     def deepseek_handler(request: httpx.Request) -> httpx.Response:
         payload = json.loads(request.content)
-        seen.append((payload["messages"][0]["content"], payload["messages"][1]["content"]))
+        seen.append(
+            (payload["messages"][0]["content"], payload["messages"][1]["content"])
+        )
         return httpx.Response(
             200, json={"choices": [{"message": {"content": "DeepSeek answer."}}]}
         )
@@ -669,6 +675,30 @@ def test_providers_receive_identical_prompt(
     assert seen == [("system rules", "the question"), ("system rules", "the question")]
 
 
+# --- Provider registry -----------------------------------------------------
+
+
+def test_advertised_providers_follow_env_keys(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    assert advertised_answer_providers(fake=False) == []
+
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
+    assert [p.id for p in advertised_answer_providers(fake=False)] == ["deepseek-flash"]
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    assert [p.id for p in advertised_answer_providers(fake=False)] == [
+        "deepseek-flash",
+        "claude-haiku-5-5",
+    ]
+
+    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    assert [p.id for p in advertised_answer_providers(fake=True)] == ["fake"]
+
+
 # --- HTTP endpoints --------------------------------------------------------
 
 
@@ -687,13 +717,34 @@ def api_client(
     embedder = FakeEmbedder()
     model = FakeAnswerModel(answer="Grounded answer.")
     fastapi_app.dependency_overrides[get_embedder] = lambda: embedder
-    fastapi_app.dependency_overrides[get_answer_model] = lambda: model
+    fastapi_app.dependency_overrides[get_answer_models] = lambda: _test_resolver(
+        {"deepseek-flash": model}
+    )
     try:
         with TestClient(fastapi_app) as client:
             yield client, embedder, model
     finally:
         fastapi_app.dependency_overrides.clear()
         config.get_settings.cache_clear()
+
+
+def _test_resolver(models: dict[str, FakeAnswerModel]) -> _AnswerModelResolver:
+    labels = {
+        "deepseek-flash": "DeepSeek Flash",
+        "claude-haiku-5-5": "Claude Haiku 5.5",
+    }
+
+    def factory_for(model: FakeAnswerModel) -> Callable[[], FakeAnswerModel]:
+        return lambda: model
+
+    return _AnswerModelResolver(
+        factories={model_id: factory_for(model) for model_id, model in models.items()},
+        advertised=[
+            AnswerProvider(model_id, labels[model_id], "", factory_for(model))
+            for model_id, model in models.items()
+        ],
+        default_id="deepseek-flash",
+    )
 
 
 def ask_payload(show: Show, **overrides: object) -> dict[str, object]:
@@ -719,7 +770,9 @@ def test_ask_endpoint_provider_failure_returns_503(
 ) -> None:
     client, _, _ = api_client
     show, _ = seeded
-    fastapi_app.dependency_overrides[get_answer_model] = lambda: ExplodingAnswerModel()
+    fastapi_app.dependency_overrides[get_answer_models] = lambda: _test_resolver(
+        {"deepseek-flash": ExplodingAnswerModel()}
+    )
 
     response = client.post("/ask", json=ask_payload(show))
 
@@ -733,9 +786,10 @@ def _use_real_unconfigured_providers(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("FAKE_PROVIDERS", raising=False)
     monkeypatch.delenv("VOYAGE_API_KEY", raising=False)
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
     config.get_settings.cache_clear()
     fastapi_app.dependency_overrides.pop(get_embedder, None)
-    fastapi_app.dependency_overrides.pop(get_answer_model, None)
+    fastapi_app.dependency_overrides.pop(get_answer_models, None)
 
 
 def test_ask_endpoint_unknown_show_without_providers_returns_404(
@@ -1091,6 +1145,136 @@ def test_ask_endpoint_insufficient_context(
     assert body["answer"] == INSUFFICIENT_CONTEXT_ANSWER
     assert body["citations"] == []
     assert model.calls == []
+
+
+def test_models_endpoint_lists_advertised_with_default(
+    api_client: tuple[TestClient, FakeEmbedder, FakeAnswerModel],
+) -> None:
+    client, _, model = api_client
+    fastapi_app.dependency_overrides[get_answer_models] = lambda: _test_resolver(
+        {
+            "deepseek-flash": model,
+            "claude-haiku-5-5": FakeAnswerModel(answer="Second model."),
+        }
+    )
+
+    response = client.get("/models")
+
+    assert response.status_code == 200
+    assert response.json() == [
+        {"id": "deepseek-flash", "label": "DeepSeek Flash", "default": True},
+        {"id": "claude-haiku-5-5", "label": "Claude Haiku 5.5", "default": False},
+    ]
+
+
+def test_ask_endpoint_defaults_to_deepseek_flash_and_echoes_model(
+    api_client: tuple[TestClient, FakeEmbedder, FakeAnswerModel],
+    seeded: tuple[Show, FakeEmbedder],
+) -> None:
+    client, _, model = api_client
+    show, _ = seeded
+
+    response = client.post("/ask", json=ask_payload(show))
+
+    assert response.status_code == 200
+    assert response.json()["model"] == "deepseek-flash"
+    assert len(model.calls) == 1
+
+
+def test_ask_endpoint_explicit_model_selects_provider_and_echoes(
+    api_client: tuple[TestClient, FakeEmbedder, FakeAnswerModel],
+    seeded: tuple[Show, FakeEmbedder],
+) -> None:
+    client, _, model = api_client
+    show, _ = seeded
+    second = FakeAnswerModel(answer="Second model.")
+    fastapi_app.dependency_overrides[get_answer_models] = lambda: _test_resolver(
+        {"deepseek-flash": model, "claude-haiku-5-5": second}
+    )
+
+    response = client.post("/ask", json=ask_payload(show, model="claude-haiku-5-5"))
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["model"] == "claude-haiku-5-5"
+    assert body["answer"] == "Second model."
+    assert model.calls == []
+    assert len(second.calls) == 1
+
+
+def test_ask_endpoint_unknown_model_returns_422_without_provider_call(
+    api_client: tuple[TestClient, FakeEmbedder, FakeAnswerModel],
+    seeded: tuple[Show, FakeEmbedder],
+) -> None:
+    client, _, model = api_client
+    show, _ = seeded
+
+    response = client.post("/ask", json=ask_payload(show, model="nope"))
+
+    assert response.status_code == 422
+    assert model.calls == []
+
+
+def test_ask_endpoint_insufficient_context_with_explicit_model_makes_no_call(
+    api_client: tuple[TestClient, FakeEmbedder, FakeAnswerModel],
+    seeded: tuple[Show, FakeEmbedder],
+) -> None:
+    client, _, model = api_client
+    show, _ = seeded
+    second = FakeAnswerModel(answer="Second model.")
+    fastapi_app.dependency_overrides[get_answer_models] = lambda: _test_resolver(
+        {"deepseek-flash": model, "claude-haiku-5-5": second}
+    )
+
+    response = client.post(
+        "/ask",
+        json=ask_payload(show, timestamp_sec=10.0, model="claude-haiku-5-5"),
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["insufficient_context"] is True
+    assert body["answer"] == INSUFFICIENT_CONTEXT_ANSWER
+    assert body["model"] == "claude-haiku-5-5"
+    assert model.calls == []
+    assert second.calls == []
+
+
+def test_ask_endpoint_unknown_show_keyless_explicit_model_returns_404(
+    api_client: tuple[TestClient, FakeEmbedder, FakeAnswerModel],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, _, _ = api_client
+    _use_real_unconfigured_providers(monkeypatch)
+
+    response = client.post(
+        "/ask",
+        json={
+            "show_slug": "no-such-show",
+            "season": 1,
+            "episode": 1,
+            "timestamp_sec": NOW,
+            "question": QUESTION,
+            "model": "deepseek-flash",
+        },
+    )
+
+    assert response.status_code == 404
+
+
+def test_ask_endpoint_known_show_keyless_explicit_model_returns_503(
+    api_client: tuple[TestClient, FakeEmbedder, FakeAnswerModel],
+    seeded: tuple[Show, FakeEmbedder],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, _, _ = api_client
+    show, _ = seeded
+    _use_real_unconfigured_providers(monkeypatch)
+
+    response = client.post("/ask", json=ask_payload(show, model="deepseek-flash"))
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == "AI provider unavailable"
 
 
 def test_ask_endpoint_unknown_show_returns_404(

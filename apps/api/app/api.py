@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from typing import Annotated
 
@@ -13,11 +13,14 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from app.answering import (
+    ANSWER_PROVIDERS,
+    FAKE_ANSWER_TEXT,
     AnswerModel,
-    AnthropicAnswerModel,
+    AnswerProvider,
     EpisodeNotFoundError,
     FakeAnswerModel,
     ShowNotFoundError,
+    advertised_answer_providers,
     answer_question,
 )
 from app.auth import COOKIE_NAME, require_trusted_origin, resolve_identity
@@ -36,6 +39,7 @@ class AskRequest(BaseModel):
     episode: int = Field(ge=0)
     timestamp_sec: float = Field(ge=0, allow_inf_nan=False)
     question: str = Field(min_length=1, max_length=500)
+    model: str | None = Field(default=None, max_length=64)
 
 
 class CitationResponse(BaseModel):
@@ -57,6 +61,13 @@ class AskResponse(BaseModel):
     insufficient_context: bool
     citations: list[CitationResponse]
     cutoff: CutoffResponse
+    model: str
+
+
+class ModelSummary(BaseModel):
+    id: str
+    label: str
+    default: bool
 
 
 class EpisodeSummary(BaseModel):
@@ -74,8 +85,6 @@ class ShowSummary(BaseModel):
     title: str
     seasons: list[SeasonSummary]
 
-
-FAKE_ANSWER_TEXT = "Fake answer: the retrieved context answers the question."
 
 LIMIT_DETAILS = {
     "guest_limit": "today's free questions are used up",
@@ -132,20 +141,85 @@ def get_embedder() -> Iterator[Embedder]:
         embedder.close()
 
 
-def get_answer_model() -> Iterator[AnswerModel]:
-    """Per-request Claude client; overridden with a fake in tests."""
-    if get_settings().fake_providers:
-        yield FakeAnswerModel(answer=FAKE_ANSWER_TEXT)
-        return
+class _AnswerModelResolver:
+    """Builds the selected answer client lazily, per request.
+
+    Resolution never raises for a missing key: a known-but-keyless model
+    resolves to the unconfigured placeholder, which fails on first use —
+    after show/episode validation in ``answer_question`` (see
+    ``_UnconfiguredEmbedder``). Unknown ids are rejected by the handler
+    (422) before resolution.
+    """
+
+    def __init__(
+        self,
+        *,
+        factories: dict[str, Callable[[], AnswerModel]],
+        advertised: list[AnswerProvider],
+        default_id: str,
+        fake: bool = False,
+    ) -> None:
+        self._factories = factories
+        self.advertised = advertised
+        self.default_id = default_id
+        self._fake = fake
+        self.known_ids: frozenset[str] = frozenset(factories)
+        self._cache: dict[str, AnswerModel] = {}
+
+    def resolve(self, model_id: str | None) -> tuple[str, AnswerModel]:
+        resolved = "fake" if self._fake else (model_id or self.default_id)
+        cached = self._cache.get(resolved)
+        if cached is not None:
+            return resolved, cached
+        try:
+            model = self._factories[resolved]()
+        except RuntimeError:
+            model = _UnconfiguredAnswerModel()
+        self._cache[resolved] = model
+        return resolved, model
+
+    def close(self) -> None:
+        for model in self._cache.values():
+            close = getattr(model, "close", None)
+            if callable(close):
+                close()
+
+
+def get_answer_models() -> Iterator[_AnswerModelResolver]:
+    """Per-request answer-model resolver; overridden with fakes in tests."""
+    settings = get_settings()
+    if settings.fake_providers:
+        resolver = _AnswerModelResolver(
+            factories={"fake": lambda: FakeAnswerModel(answer=FAKE_ANSWER_TEXT)},
+            advertised=advertised_answer_providers(fake=True),
+            default_id="fake",
+            fake=True,
+        )
+    else:
+        resolver = _AnswerModelResolver(
+            factories={p.id: p.factory for p in ANSWER_PROVIDERS},
+            advertised=advertised_answer_providers(fake=False),
+            default_id=settings.answer_model,
+        )
     try:
-        model = AnthropicAnswerModel()
-    except RuntimeError:
-        yield _UnconfiguredAnswerModel()
-        return
-    try:
-        yield model
+        yield resolver
     finally:
-        model.close()
+        resolver.close()
+
+
+@router.get("/models", response_model=list[ModelSummary])
+def list_models(
+    models: Annotated[_AnswerModelResolver, Depends(get_answer_models)],
+) -> list[ModelSummary]:
+    """Answer models the UI may offer (keyed providers only)."""
+    return [
+        ModelSummary(
+            id=provider.id,
+            label=provider.label,
+            default=provider.id == models.default_id,
+        )
+        for provider in models.advertised
+    ]
 
 
 @router.post("/ask", response_model=AskResponse)
@@ -154,7 +228,7 @@ def ask(
     http_request: Request,
     session: Annotated[Session, Depends(get_db)],
     embedder: Annotated[Embedder, Depends(get_embedder)],
-    model: Annotated[AnswerModel, Depends(get_answer_model)],
+    models: Annotated[_AnswerModelResolver, Depends(get_answer_models)],
     session_cookie: Annotated[str | None, Cookie(alias=COOKIE_NAME)] = None,
 ) -> AskResponse | JSONResponse:
     """Answer a question using only chunks allowed by the server cutoff."""
@@ -189,6 +263,10 @@ def ask(
     if not decision.allowed:
         assert decision.reason is not None
         return _limit_response(decision.reason, decision.retry_after_seconds)
+
+    if request.model is not None and request.model not in models.known_ids:
+        raise HTTPException(status_code=422, detail="unknown model")
+    model_id, model = models.resolve(request.model)
 
     try:
         result = answer_question(
@@ -228,6 +306,7 @@ def ask(
             episode=result.cutoff.episode,
             timestamp_sec=result.cutoff.timestamp_sec,
         ),
+        model=model_id,
     )
 
 
