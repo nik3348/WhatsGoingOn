@@ -5,6 +5,7 @@ import type {
   AskResponse,
   HealthResponse,
   MeResponse,
+  ModelSummary,
   ShowSummary,
 } from '../lib/api'
 import {
@@ -13,6 +14,7 @@ import {
   askQuestion,
   fetchHealth,
   fetchMe,
+  fetchModels,
   fetchShows,
   logout,
 } from '../lib/api'
@@ -28,6 +30,11 @@ type HealthState =
 type ShowsState =
   | { status: 'loading' }
   | { status: 'ok'; data: Array<ShowSummary> }
+  | { status: 'error'; message: string }
+
+type ModelsState =
+  | { status: 'loading' }
+  | { status: 'ok'; data: Array<ModelSummary> }
   | { status: 'error'; message: string }
 
 const MAX_QUESTION_LENGTH = 500
@@ -77,6 +84,10 @@ function Home() {
   const [showsState, setShowsState] = useState<ShowsState>({
     status: 'loading',
   })
+  const [modelsState, setModelsState] = useState<ModelsState>({
+    status: 'loading',
+  })
+  const [modelId, setModelId] = useState<string | null>(null)
   const [showSlug, setShowSlug] = useState<string | null>(null)
   const [season, setSeason] = useState<number | null>(null)
   const [episode, setEpisode] = useState<number | null>(null)
@@ -129,6 +140,23 @@ function Home() {
       })
       .catch(() => {
         if (active) setMe(null)
+      })
+
+    fetchModels()
+      .then((data) => {
+        if (!active) return
+        setModelsState({ status: 'ok', data })
+        const serverDefault = data.find((model) => model.default)
+        if (serverDefault) setModelId(serverDefault.id)
+      })
+      .catch((error: unknown) => {
+        // Picker stays disabled; asks go out model-less (server default).
+        if (active) {
+          setModelsState({
+            status: 'error',
+            message: error instanceof Error ? error.message : String(error),
+          })
+        }
       })
 
     if (
@@ -211,6 +239,7 @@ function Home() {
         episode: selectedEpisodeNumber,
         timestamp_sec: timestampSec,
         question: question.trim(),
+        ...(modelId ? { model: modelId } : {}),
       })
       if (requestId.current === id) setResult(answer)
     } catch (error: unknown) {
@@ -362,6 +391,26 @@ function Home() {
           </div>
 
           <div className="field">
+            <label htmlFor="model-select">Answer model</label>
+            <select
+              id="model-select"
+              data-testid="model-select"
+              value={modelId ?? ''}
+              onChange={(event) => setModelId(event.target.value || null)}
+              disabled={
+                modelsState.status !== 'ok' || modelsState.data.length === 0
+              }
+            >
+              {modelsState.status === 'ok' &&
+                modelsState.data.map((model) => (
+                  <option key={model.id} value={model.id}>
+                    {model.label}
+                  </option>
+                ))}
+            </select>
+          </div>
+
+          <div className="field">
             <label htmlFor="timestamp-input">Timestamp (mm:ss)</label>
             <input
               id="timestamp-input"
@@ -430,6 +479,13 @@ function Home() {
         >
           <h2>Answer</h2>
           <p data-testid="answer-text">{result.answer}</p>
+          <p data-testid="answer-model">
+            Answered by{' '}
+            {modelsState.status === 'ok'
+              ? (modelsState.data.find((model) => model.id === result.model)
+                  ?.label ?? result.model)
+              : result.model}
+          </p>
           <p data-testid="cutoff-line">
             Through {cutoffShowTitle} S{result.cutoff.season}E
             {result.cutoff.episode} at {formatMmSs(result.cutoff.timestamp_sec)}

@@ -24,12 +24,19 @@ export interface ShowSummary {
   seasons: Array<SeasonSummary>
 }
 
+export interface ModelSummary {
+  id: string
+  label: string
+  default: boolean
+}
+
 export interface AskRequest {
   show_slug: string
   season: number
   episode: number
   timestamp_sec: number
   question: string
+  model?: string
 }
 
 export interface Citation {
@@ -51,6 +58,7 @@ export interface AskResponse {
   insufficient_context: boolean
   citations: Array<Citation>
   cutoff: Cutoff
+  model: string
 }
 
 export interface MeResponse {
@@ -118,6 +126,15 @@ export async function fetchShows(
   const response = await fetchImpl(`${API_URL}/shows`)
   await throwIfNotOk(response)
   return (await response.json()) as Array<ShowSummary>
+}
+
+/** GET /models for the model picker: server-advertised answer models. */
+export async function fetchModels(
+  fetchImpl: typeof fetch = fetch,
+): Promise<Array<ModelSummary>> {
+  const response = await fetchImpl(`${API_URL}/models`)
+  await throwIfNotOk(response)
+  return (await response.json()) as Array<ModelSummary>
 }
 
 /** POST /ask; the server computes the spoiler cutoff from the request. */

@@ -6,6 +6,7 @@ import {
   askQuestion,
   fetchHealth,
   fetchMe,
+  fetchModels,
   fetchShows,
   logout,
 } from './api'
@@ -76,6 +77,35 @@ describe('fetchShows', () => {
   })
 })
 
+describe('fetchModels', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  const MODELS = [
+    { id: 'deepseek-flash', label: 'DeepSeek Flash', default: true },
+    { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5', default: false },
+  ]
+
+  it('requests the models endpoint and returns the payload', async () => {
+    const fetchMock = vi.fn(async () => jsonResponse(MODELS, 200))
+
+    await expect(fetchModels(fetchMock)).resolves.toEqual(MODELS)
+    expect(fetchMock).toHaveBeenCalledWith(`${API_URL}/models`)
+  })
+
+  it('throws an ApiError carrying the status and detail', async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({ detail: 'database unavailable' }, 503),
+    )
+
+    await expect(fetchModels(fetchMock)).rejects.toMatchObject({
+      status: 503,
+      detail: 'database unavailable',
+    })
+  })
+})
+
 describe('askQuestion', () => {
   afterEach(() => {
     vi.restoreAllMocks()
@@ -104,6 +134,26 @@ describe('askQuestion', () => {
       credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(request),
+    })
+  })
+
+  it('posts the selected model in the request body', async () => {
+    const payload = {
+      answer: 'Ada is at the door.',
+      insufficient_context: false,
+      citations: [{ season: 1, episode: 1, start_sec: 540, end_sec: 600 }],
+      cutoff: { show_slug: 'demo', season: 1, episode: 1, timestamp_sec: 600 },
+      model: 'deepseek-flash',
+    }
+    const fetchMock = vi.fn(async () => jsonResponse(payload, 200))
+    const withModel = { ...request, model: 'deepseek-flash' }
+
+    await expect(askQuestion(withModel, fetchMock)).resolves.toEqual(payload)
+    expect(fetchMock).toHaveBeenCalledWith(`${API_URL}/ask`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(withModel),
     })
   })
 
