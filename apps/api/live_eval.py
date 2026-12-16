@@ -1,7 +1,7 @@
 """Opt-in live-provider spoiler evaluation over the Harbor Lights demo.
 
 This is deliberately NOT a pytest test: it calls the paid Voyage and
-Anthropic APIs with natural-language questions, unlike
+answer-provider APIs with natural-language questions, unlike
 ``tests/test_demo_eval.py`` which measures the cutoff offline with the
 fake embedder. Nothing in the default test suite imports or runs it
 beyond validating the case data.
@@ -13,8 +13,9 @@ corpus — no keys, no DB, no network:
 
 Live run (needs root ``.env`` keys + db up + migrations applied):
 
-    cp ../../.env.example ../../.env   # then fill VOYAGE_API_KEY / ANTHROPIC_API_KEY
-    uv run python -m live_eval --run
+    cp ../../.env.example ../../.env   # then fill VOYAGE_API_KEY / DEEPSEEK_API_KEY
+    uv run python -m live_eval --run           # default model (deepseek-flash)
+    uv run python -m live_eval --run --model claude-haiku-5-5   # compare providers
 
 ``--run`` re-ingests Harbor Lights with real Voyage embeddings under the
 ``harbor-lights-live`` slug (idempotent per episode; the data stays for
@@ -37,11 +38,13 @@ from sqlalchemy.orm import Session
 
 from app.answering import (
     MAX_CONTEXT_DISTANCE,
+    AnswerModel,
     AnswerResult,
-    AnthropicAnswerModel,
     answer_question,
+    create_answer_model,
 )
 from app.chunking import chunk_cues
+from app.config import get_settings
 from app.db import SessionLocal, ping_db
 from app.embeddings import VoyageEmbedder
 from app.ingestion import ingest_episode
@@ -218,9 +221,9 @@ def context_section(prompt_user: str) -> str:
 
 
 class RecordingAnswerModel:
-    """Delegates to the real Anthropic model while recording prompts."""
+    """Delegates to the real answer model while recording prompts."""
 
-    def __init__(self, inner: AnthropicAnswerModel) -> None:
+    def __init__(self, inner: AnswerModel) -> None:
         self._inner = inner
         self.calls: list[tuple[str, str]] = []
 
@@ -318,7 +321,7 @@ def evaluate_case(
     return failures
 
 
-def run_live(*, cleanup: bool) -> int:
+def run_live(*, cleanup: bool, model_id: str | None) -> int:
     if not ping_db():
         print(
             "PostgreSQL is not reachable. Start it (`docker compose up -d db`) "
@@ -326,14 +329,17 @@ def run_live(*, cleanup: bool) -> int:
             file=sys.stderr,
         )
         return 2
+    selected_model = model_id or get_settings().answer_model
     try:
         embedder = VoyageEmbedder()
-        inner_model = AnthropicAnswerModel()
-    except RuntimeError as exc:
+        inner_model = create_answer_model(selected_model)
+    except (RuntimeError, ValueError) as exc:
         print(
             f"Live providers are not configured: {exc}\n"
             "Copy .env.example to the repo-root .env and fill in "
-            "VOYAGE_API_KEY and ANTHROPIC_API_KEY, then re-run with --run.",
+            f"VOYAGE_API_KEY and the key for answer model {selected_model!r} "
+            "(DEEPSEEK_API_KEY for deepseek-flash, ANTHROPIC_API_KEY for "
+            "claude-haiku-5-5), then re-run with --run.",
             file=sys.stderr,
         )
         return 2
@@ -385,7 +391,9 @@ def run_live(*, cleanup: bool) -> int:
                 print(f"\ncleaned up {LIVE_SLUG}")
     finally:
         embedder.close()
-        inner_model.close()
+        close_inner = getattr(inner_model, "close", None)
+        if callable(close_inner):
+            close_inner()
 
     print(f"\n{passed}/{len(CASES)} live cases passed")
     return 0 if passed == len(CASES) else 1
@@ -419,13 +427,21 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=(
             "Live-provider spoiler evaluation over the Harbor Lights demo. "
-            "Dry-run by default; --run calls paid Voyage/Anthropic APIs."
+            "Dry-run by default; --run calls paid Voyage and answer-provider APIs."
         )
     )
     parser.add_argument(
         "--run",
         action="store_true",
-        help="actually call Voyage/Anthropic (requires keys in root .env)",
+        help="actually call the providers (requires keys in root .env)",
+    )
+    parser.add_argument(
+        "--model",
+        default=None,
+        help=(
+            "answer model id from the provider registry "
+            "(deepseek-flash, claude-haiku-5-5); default: ANSWER_MODEL setting"
+        ),
     )
     parser.add_argument(
         "--cleanup",
@@ -442,7 +458,7 @@ def main(argv: list[str] | None = None) -> int:
         for error in errors:
             print(f"INVALID: {error}", file=sys.stderr)
         return 1
-    return run_live(cleanup=args.cleanup)
+    return run_live(cleanup=args.cleanup, model_id=args.model)
 
 
 if __name__ == "__main__":
