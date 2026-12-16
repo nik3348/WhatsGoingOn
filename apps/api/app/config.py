@@ -24,9 +24,10 @@ load_dotenv(Path(__file__).resolve().parents[3] / ".env")
 EMBEDDING_MODEL = "voyage-4-lite"
 EMBEDDING_DIMENSIONS = 1024
 
-# Answer model: Haiku-class, chosen for instruction-following and cost.
-# Confirmed against the Claude API model list on 2026-12-14.
-ANSWER_MODEL = "claude-haiku-5-5"
+# Default answer model: DeepSeek Flash, chosen for per-ask cost. Anthropic
+# Haiku stays selectable when ANTHROPIC_API_KEY is set (see the provider
+# registry in app/answering.py); ANSWER_MODEL env overrides this default.
+ANSWER_MODEL = "deepseek-flash"
 
 
 def _env_int(name: str, default: int) -> int:

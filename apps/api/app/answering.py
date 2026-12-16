@@ -28,6 +28,9 @@ from app.retrieval import RetrievedChunk, retrieve_chunks
 ANTHROPIC_API_URL = "https://api.anthropic.com/v1"
 ANTHROPIC_API_KEY_ENV = "ANTHROPIC_API_KEY"
 ANTHROPIC_VERSION = "2023-06-01"
+
+DEEPSEEK_API_URL = "https://api.deepseek.com"
+DEEPSEEK_API_KEY_ENV = "DEEPSEEK_API_KEY"
 ANSWER_MAX_TOKENS: Final = 512
 
 # Cosine distance beyond which a chunk is too weak to ground an answer.
@@ -90,7 +93,7 @@ class AnthropicAnswerModel:
     def __init__(
         self,
         *,
-        model: str = ANSWER_MODEL,
+        model: str = "claude-haiku-5-5",
         max_tokens: int = ANSWER_MAX_TOKENS,
         timeout: float = 30.0,
         transport: httpx.BaseTransport | None = None,
@@ -152,6 +155,90 @@ class AnthropicAnswerModel:
         if not answer.strip():
             raise RuntimeError("Claude response contained no text blocks")
         return answer
+
+    def close(self) -> None:
+        if self._owns_client:
+            self._client.close()
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        self.close()
+
+
+class DeepSeekAnswerModel:
+    """DeepSeek Chat Completions client (``POST /chat/completions`` via httpx).
+
+    Thinking is disabled and temperature is 0: the answer budget is small
+    (``ANSWER_MAX_TOKENS``) and grounded answers should be deterministic.
+    """
+
+    def __init__(
+        self,
+        *,
+        model: str = ANSWER_MODEL,
+        max_tokens: int = ANSWER_MAX_TOKENS,
+        timeout: float = 30.0,
+        transport: httpx.BaseTransport | None = None,
+        client: httpx.Client | None = None,
+    ) -> None:
+        if client is not None and transport is not None:
+            raise ValueError("pass either client or transport, not both")
+        api_key = os.environ.get(DEEPSEEK_API_KEY_ENV, "").strip()
+        if not api_key:
+            raise RuntimeError(
+                f"{DEEPSEEK_API_KEY_ENV} is not set; add it to the environment "
+                "(or repo-root .env) or inject a fake answer model for tests"
+            )
+        self._model = model
+        self._max_tokens = max_tokens
+        self._owns_client = client is None
+        self._client = client or httpx.Client(
+            base_url=DEEPSEEK_API_URL,
+            headers={"Authorization": f"Bearer {api_key}"},
+            timeout=timeout,
+            transport=transport,
+        )
+
+    def complete(self, *, system: str, user: str) -> str:
+        payload = {
+            "model": self._model,
+            "max_tokens": self._max_tokens,
+            "temperature": 0,
+            "thinking": {"type": "disabled"},
+            "stream": False,
+            "messages": [
+                {"role": "system", "content": system},
+                {"role": "user", "content": user},
+            ],
+        }
+        try:
+            response = self._client.post("/chat/completions", json=payload)
+            response.raise_for_status()
+        except httpx.HTTPError as exc:
+            raise RuntimeError(f"DeepSeek request failed: {exc}") from exc
+
+        try:
+            body: Any = response.json()
+        except ValueError as exc:
+            raise RuntimeError("DeepSeek response was not valid JSON") from exc
+        choices = body.get("choices") if isinstance(body, dict) else None
+        if not isinstance(choices, list) or not choices:
+            raise RuntimeError(  # noqa: TRY004 — provider failures must surface as RuntimeError
+                "DeepSeek response contained no choices"
+            )
+        first = choices[0]
+        message = first.get("message") if isinstance(first, dict) else None
+        content = message.get("content") if isinstance(message, dict) else None
+        if not isinstance(content, str) or not content.strip():
+            raise RuntimeError("DeepSeek response contained no text")
+        return content
 
     def close(self) -> None:
         if self._owns_client:

@@ -18,6 +18,7 @@ from app.answering import (
     SYSTEM_PROMPT,
     AnswerResult,
     AnthropicAnswerModel,
+    DeepSeekAnswerModel,
     FakeAnswerModel,
     answer_question,
     build_prompt,
@@ -458,7 +459,7 @@ def test_anthropic_client_request_shape_and_text_parsing(
     assert request.headers["x-api-key"] == "test-key"
     assert request.headers["anthropic-version"] == ANTHROPIC_VERSION
     payload = json.loads(request.content)
-    assert payload["model"] == ANSWER_MODEL
+    assert payload["model"] == "claude-haiku-5-5"
     assert payload["max_tokens"] == 512
     assert payload["system"] == "system rules"
     assert payload["messages"] == [{"role": "user", "content": "the question"}]
@@ -529,6 +530,143 @@ def test_anthropic_client_rejects_blank_text_content(
             model.complete(system="s", user="q")
     finally:
         model.close()
+
+
+# --- DeepSeek client -------------------------------------------------------
+
+
+def test_deepseek_client_requires_api_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+
+    with pytest.raises(RuntimeError, match="DEEPSEEK_API_KEY"):
+        DeepSeekAnswerModel()
+
+
+def test_deepseek_client_request_shape_and_text_parsing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {"message": {"role": "assistant", "content": "Grounded answer."}}
+                ]
+            },
+        )
+
+    model = DeepSeekAnswerModel(transport=httpx.MockTransport(handler))
+    try:
+        answer = model.complete(system="system rules", user="the question")
+    finally:
+        model.close()
+
+    assert answer == "Grounded answer."
+    request = requests[0]
+    assert request.url.path == "/chat/completions"
+    assert request.headers["authorization"] == "Bearer test-key"
+    payload = json.loads(request.content)
+    assert payload["model"] == ANSWER_MODEL == "deepseek-flash"
+    assert payload["max_tokens"] == 512
+    assert payload["temperature"] == 0
+    assert payload["thinking"] == {"type": "disabled"}
+    assert payload["messages"] == [
+        {"role": "system", "content": "system rules"},
+        {"role": "user", "content": "the question"},
+    ]
+
+
+def test_deepseek_client_rejects_missing_choices(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"choices": []})
+
+    model = DeepSeekAnswerModel(transport=httpx.MockTransport(handler))
+    try:
+        with pytest.raises(RuntimeError, match="DeepSeek"):
+            model.complete(system="s", user="q")
+    finally:
+        model.close()
+
+
+@pytest.mark.parametrize("blank_text", ["", "   "])
+def test_deepseek_client_rejects_blank_content(
+    monkeypatch: pytest.MonkeyPatch, blank_text: str
+) -> None:
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"role": "assistant", "content": blank_text}}]},
+        )
+
+    model = DeepSeekAnswerModel(transport=httpx.MockTransport(handler))
+    try:
+        with pytest.raises(RuntimeError, match="DeepSeek"):
+            model.complete(system="s", user="q")
+    finally:
+        model.close()
+
+
+def test_deepseek_client_rejects_non_json_response(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=b"not json")
+
+    model = DeepSeekAnswerModel(transport=httpx.MockTransport(handler))
+    try:
+        with pytest.raises(RuntimeError, match="not valid JSON"):
+            model.complete(system="s", user="q")
+    finally:
+        model.close()
+
+
+def test_providers_receive_identical_prompt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    seen: list[tuple[str, str]] = []
+
+    def deepseek_handler(request: httpx.Request) -> httpx.Response:
+        payload = json.loads(request.content)
+        seen.append((payload["messages"][0]["content"], payload["messages"][1]["content"]))
+        return httpx.Response(
+            200, json={"choices": [{"message": {"content": "DeepSeek answer."}}]}
+        )
+
+    def anthropic_handler(request: httpx.Request) -> httpx.Response:
+        payload = json.loads(request.content)
+        seen.append((payload["system"], payload["messages"][0]["content"]))
+        return httpx.Response(
+            200, json={"content": [{"type": "text", "text": "Claude answer."}]}
+        )
+
+    deepseek = DeepSeekAnswerModel(transport=httpx.MockTransport(deepseek_handler))
+    try:
+        deepseek.complete(system="system rules", user="the question")
+    finally:
+        deepseek.close()
+    anthropic = AnthropicAnswerModel(transport=httpx.MockTransport(anthropic_handler))
+    try:
+        anthropic.complete(system="system rules", user="the question")
+    finally:
+        anthropic.close()
+
+    assert seen == [("system rules", "the question"), ("system rules", "the question")]
 
 
 # --- HTTP endpoints --------------------------------------------------------
