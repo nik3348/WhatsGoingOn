@@ -246,9 +246,11 @@ def evaluate_case(
     chunk_texts: dict[CitationKey, str],
 ) -> list[str]:
     """Run one case; return a list of failure messages (empty = pass)."""
+    show_id = session.scalar(select(Show.id).where(Show.slug == LIVE_SLUG))
+    assert show_id is not None
     retrieved = retrieve_chunks(
         session,
-        show_slug=LIVE_SLUG,
+        show_id=show_id,
         season=case.season,
         episode=case.episode,
         timestamp_sec=case.timestamp_sec,

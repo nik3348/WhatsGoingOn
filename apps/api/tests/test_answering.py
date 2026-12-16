@@ -590,6 +590,55 @@ def test_ask_endpoint_provider_failure_returns_503(
     assert "provider exploded" not in response.text
 
 
+def _use_real_unconfigured_providers(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Drop the fake overrides and all provider keys (keyless deployment)."""
+    monkeypatch.delenv("FAKE_PROVIDERS", raising=False)
+    monkeypatch.delenv("VOYAGE_API_KEY", raising=False)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    config.get_settings.cache_clear()
+    fastapi_app.dependency_overrides.pop(get_embedder, None)
+    fastapi_app.dependency_overrides.pop(get_answer_model, None)
+
+
+def test_ask_endpoint_unknown_show_without_providers_returns_404(
+    api_client: tuple[TestClient, FakeEmbedder, FakeAnswerModel],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Validation precedes provider use: a keyless deployment must 404 an
+    # unknown show, not 503 (dependencies resolve before the handler runs).
+    client, _, _ = api_client
+    _use_real_unconfigured_providers(monkeypatch)
+
+    response = client.post(
+        "/ask",
+        json={
+            "show_slug": "no-such-show",
+            "season": 1,
+            "episode": 1,
+            "timestamp_sec": NOW,
+            "question": QUESTION,
+        },
+    )
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "show not found"
+
+
+def test_ask_endpoint_known_show_without_providers_returns_503(
+    api_client: tuple[TestClient, FakeEmbedder, FakeAnswerModel],
+    seeded: tuple[Show, FakeEmbedder],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, _, _ = api_client
+    show, _ = seeded
+    _use_real_unconfigured_providers(monkeypatch)
+
+    response = client.post("/ask", json=ask_payload(show))
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == "AI provider unavailable"
+
+
 def _seed_usage(session: Session, kind: str, key: str, count: int) -> None:
     session.add(
         AskUsage(

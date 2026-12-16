@@ -19,7 +19,7 @@ from app.config import EMBEDDING_MODEL
 from app.db import SessionLocal, ping_db
 from app.embeddings import FakeEmbedder
 from app.models import Chunk, Episode, Season, Show
-from app.retrieval import RetrievedChunk, ShowNotFoundError, retrieve_chunks
+from app.retrieval import RetrievedChunk, retrieve_chunks
 
 NOW = 600.0
 
@@ -195,7 +195,7 @@ def retrieve(
 ) -> list[RetrievedChunk]:
     return retrieve_chunks(
         session,
-        show_slug=seeded.show.slug,
+        show_id=seeded.show.id,
         season=1,
         episode=1,
         timestamp_sec=NOW,
@@ -297,7 +297,7 @@ def test_earlier_season_with_later_episode_number_is_allowed(
 
     results = retrieve_chunks(
         db_session,
-        show_slug=show.slug,
+        show_id=show.id,
         season=2,
         episode=1,
         timestamp_sec=NOW,
@@ -353,7 +353,7 @@ def test_later_season_with_lower_episode_number_is_denied(
 
     results = retrieve_chunks(
         db_session,
-        show_slug=show.slug,
+        show_id=show.id,
         season=2,
         episode=5,
         timestamp_sec=NOW,
@@ -406,7 +406,7 @@ def test_limit_is_filled_only_with_allowed_chunks(
 
     results = retrieve_chunks(
         db_session,
-        show_slug=show.slug,
+        show_id=show.id,
         season=1,
         episode=1,
         timestamp_sec=NOW,
@@ -442,17 +442,20 @@ def test_results_carry_cutoff_metadata(seeded: Seeded, db_session: Session) -> N
         assert result.distance >= -1e-6
 
 
-def test_missing_show_raises(seeded: Seeded, db_session: Session) -> None:
-    with pytest.raises(ShowNotFoundError):
-        retrieve_chunks(
-            db_session,
-            show_slug="no-such-show",
-            season=1,
-            episode=1,
-            timestamp_sec=NOW,
-            query="hello",
-            embedder=seeded.embedder,
-        )
+def test_unknown_show_id_returns_no_chunks(seeded: Seeded, db_session: Session) -> None:
+    # Show existence is validated by answer_question before retrieval;
+    # an unknown id here simply matches no chunks (and leaks none).
+    results = retrieve_chunks(
+        db_session,
+        show_id=seeded.show.id + 999_999,
+        season=1,
+        episode=1,
+        timestamp_sec=NOW,
+        query="hello",
+        embedder=seeded.embedder,
+    )
+
+    assert results == []
 
 
 @pytest.mark.parametrize("limit", [0, -1])
@@ -462,7 +465,7 @@ def test_invalid_limit_is_rejected(
     with pytest.raises(ValueError):
         retrieve_chunks(
             db_session,
-            show_slug=seeded.show.slug,
+            show_id=seeded.show.id,
             season=1,
             episode=1,
             timestamp_sec=NOW,
@@ -476,7 +479,7 @@ def test_negative_timestamp_is_rejected(seeded: Seeded, db_session: Session) -> 
     with pytest.raises(ValueError):
         retrieve_chunks(
             db_session,
-            show_slug=seeded.show.slug,
+            show_id=seeded.show.id,
             season=1,
             episode=1,
             timestamp_sec=-1.0,
@@ -495,7 +498,7 @@ def test_query_embedding_dimension_is_validated(
     with pytest.raises(ValueError, match="dimension"):
         retrieve_chunks(
             db_session,
-            show_slug=seeded.show.slug,
+            show_id=seeded.show.id,
             season=1,
             episode=1,
             timestamp_sec=NOW,

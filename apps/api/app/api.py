@@ -17,6 +17,7 @@ from app.answering import (
     AnthropicAnswerModel,
     EpisodeNotFoundError,
     FakeAnswerModel,
+    ShowNotFoundError,
     answer_question,
 )
 from app.auth import COOKIE_NAME, require_trusted_origin, resolve_identity
@@ -24,7 +25,6 @@ from app.config import get_settings
 from app.db import get_db
 from app.embeddings import Embedder, FakeEmbedder, VoyageEmbedder
 from app.models import Season, Show
-from app.retrieval import ShowNotFoundError
 from app.usage import check_and_record, resolve_client_ip, seconds_until_midnight
 
 router = APIRouter()
@@ -93,6 +93,29 @@ def _limit_response(reason: str, retry_after_seconds: int) -> JSONResponse:
     )
 
 
+class _UnconfiguredEmbedder:
+    """Embedder placeholder used when no Voyage key is set.
+
+    Dependencies resolve before the handler runs, so failing here would
+    return 503 even for an unknown show (which must be 404). Raising on
+    first use lets show/episode validation in ``answer_question`` run
+    first; ``ask`` maps the ``RuntimeError`` to 503.
+    """
+
+    def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        raise RuntimeError("embedding provider is not configured")
+
+    def embed_query(self, text: str) -> list[float]:
+        raise RuntimeError("embedding provider is not configured")
+
+
+class _UnconfiguredAnswerModel:
+    """Answer-model placeholder used when no Anthropic key is set."""
+
+    def complete(self, *, system: str, user: str) -> str:
+        raise RuntimeError("answer provider is not configured")
+
+
 def get_embedder() -> Iterator[Embedder]:
     """Per-request Voyage client; overridden with a fake in tests."""
     if get_settings().fake_providers:
@@ -100,10 +123,9 @@ def get_embedder() -> Iterator[Embedder]:
         return
     try:
         embedder = VoyageEmbedder()
-    except RuntimeError as exc:
-        raise HTTPException(
-            status_code=503, detail="embedding provider is not configured"
-        ) from exc
+    except RuntimeError:
+        yield _UnconfiguredEmbedder()
+        return
     try:
         yield embedder
     finally:
@@ -117,10 +139,9 @@ def get_answer_model() -> Iterator[AnswerModel]:
         return
     try:
         model = AnthropicAnswerModel()
-    except RuntimeError as exc:
-        raise HTTPException(
-            status_code=503, detail="answer provider is not configured"
-        ) from exc
+    except RuntimeError:
+        yield _UnconfiguredAnswerModel()
+        return
     try:
         yield model
     finally:

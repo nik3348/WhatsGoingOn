@@ -16,13 +16,9 @@ from sqlalchemy.orm import Session
 
 from app.config import EMBEDDING_DIMENSIONS, EMBEDDING_MODEL
 from app.embeddings import Embedder
-from app.models import Chunk, Show
+from app.models import Chunk
 
 DEFAULT_LIMIT: Final = 8
-
-
-class ShowNotFoundError(LookupError):
-    """Raised when the requested show slug does not exist."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,7 +65,7 @@ def cutoff_predicate(
 def retrieve_chunks(
     session: Session,
     *,
-    show_slug: str,
+    show_id: int,
     season: int,
     episode: int,
     timestamp_sec: float,
@@ -77,7 +73,11 @@ def retrieve_chunks(
     embedder: Embedder,
     limit: int = DEFAULT_LIMIT,
 ) -> list[RetrievedChunk]:
-    """Return the closest allowed chunks for ``query``, cutoff applied in SQL."""
+    """Return the closest allowed chunks for ``query``, cutoff applied in SQL.
+
+    The caller resolves and validates the show (``answer_question`` does);
+    ``show_id`` is the denormalised scope of the cutoff predicate.
+    """
     if season < 0 or episode < 0:
         raise ValueError("season and episode must be non-negative")
     if not math.isfinite(timestamp_sec) or timestamp_sec < 0:
@@ -86,10 +86,6 @@ def retrieve_chunks(
         raise ValueError("limit must be at least 1")
     if not query.strip():
         raise ValueError("query must not be empty")
-
-    show = session.scalar(select(Show).where(Show.slug == show_slug.strip()))
-    if show is None:
-        raise ShowNotFoundError(f"unknown show: {show_slug!r}")
 
     query_vector = embedder.embed_query(query)
     if len(query_vector) != EMBEDDING_DIMENSIONS:
@@ -103,7 +99,7 @@ def retrieve_chunks(
         select(Chunk, distance)
         .where(
             cutoff_predicate(
-                show_id=show.id,
+                show_id=show_id,
                 season=season,
                 episode=episode,
                 timestamp_sec=timestamp_sec,

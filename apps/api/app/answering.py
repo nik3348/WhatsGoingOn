@@ -23,7 +23,7 @@ from sqlalchemy.orm import Session
 from app.config import ANSWER_MODEL
 from app.embeddings import Embedder
 from app.models import Episode, Season, Show
-from app.retrieval import RetrievedChunk, ShowNotFoundError, retrieve_chunks
+from app.retrieval import RetrievedChunk, retrieve_chunks
 
 ANTHROPIC_API_URL = "https://api.anthropic.com/v1"
 ANTHROPIC_API_KEY_ENV = "ANTHROPIC_API_KEY"
@@ -62,6 +62,10 @@ class AnswerModel(Protocol):
     def complete(self, *, system: str, user: str) -> str:
         """Return the model's answer text."""
         ...
+
+
+class ShowNotFoundError(LookupError):
+    """Raised when the requested show slug does not exist."""
 
 
 class EpisodeNotFoundError(LookupError):
@@ -281,7 +285,7 @@ def answer_question(
     )
     retrieved = retrieve_chunks(
         session,
-        show_slug=show_slug,
+        show_id=show.id,
         season=season,
         episode=episode,
         timestamp_sec=timestamp_sec,

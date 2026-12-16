@@ -3,7 +3,6 @@
 from collections.abc import Iterator
 
 import pytest
-from fastapi import HTTPException
 
 from app import config
 from app.answering import FakeAnswerModel
@@ -68,23 +67,26 @@ def test_provider_dependencies_yield_fakes_when_enabled(
     assert model.complete(system="s", user="u") == FAKE_ANSWER_TEXT
 
 
-def test_provider_dependencies_503_without_keys_or_fake_mode(
+def test_provider_dependencies_defer_missing_key_error_until_use(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    # Resolution must not fail: FastAPI resolves dependencies before the
+    # handler validates the show/episode, so an eager 503 would mask the
+    # 404 for an unknown show. The failure surfaces on first use instead,
+    # where /ask maps it to 503 after validation has passed.
     monkeypatch.delenv("FAKE_PROVIDERS", raising=False)
     monkeypatch.delenv("VOYAGE_API_KEY", raising=False)
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     config.get_settings.cache_clear()
     try:
-        with pytest.raises(HTTPException) as embedder_exc:
-            next(get_embedder())
-        with pytest.raises(HTTPException) as model_exc:
-            next(get_answer_model())
+        embedder = next(get_embedder())
+        model = next(get_answer_model())
+        with pytest.raises(RuntimeError, match="not configured"):
+            embedder.embed_query("hello")
+        with pytest.raises(RuntimeError, match="not configured"):
+            model.complete(system="s", user="u")
     finally:
         config.get_settings.cache_clear()
-
-    assert embedder_exc.value.status_code == 503
-    assert model_exc.value.status_code == 503
 
 
 @pytest.mark.parametrize(
