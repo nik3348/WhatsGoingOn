@@ -303,9 +303,11 @@ Client IP resolution for guest keying, in order:
    published directly, this trust must be removed — deployment invariant.)
 2. Otherwise, the rightmost `X-Forwarded-For` hop after stripping
    configured trusted proxies (Traefik/Docker network peers). Uvicorn runs
-   behind Traefik with proxy-headers enabled and `--forwarded-allow-ips`
-   limited to those trusted peers; never trust forwarded headers from
-   arbitrary peers.
+   behind Traefik with `--proxy-headers` **disabled** (superseded
+   2026-12-16): the app is the single proxy-trust layer, and uvicorn's
+   flag would rewrite the peer from `X-Forwarded-For` before the app's
+   own trusted-peer check runs, bypassing the CF-first rule above. Never
+   trust forwarded headers from arbitrary peers.
 3. Otherwise, the direct peer IP (local dev).
 
 Tests must cover: forged `CF-Connecting-IP`/`X-Forwarded-For` from an

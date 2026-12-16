@@ -2,6 +2,7 @@
 
 import json
 from collections.abc import Callable, Iterator
+from datetime import UTC, datetime
 from uuid import uuid4
 
 import httpx
@@ -10,6 +11,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
+from app import config
 from app.answering import (
     ANTHROPIC_VERSION,
     INSUFFICIENT_CONTEXT_ANSWER,
@@ -22,12 +24,14 @@ from app.answering import (
     format_timestamp,
 )
 from app.api import get_answer_model, get_embedder
+from app.auth import create_session
 from app.config import ANSWER_MODEL, EMBEDDING_MODEL
 from app.db import SessionLocal, ping_db
 from app.embeddings import FakeEmbedder
 from app.main import app as fastapi_app
-from app.models import Chunk, Episode, Season, Show
+from app.models import AskUsage, Chunk, Episode, Season, Show, User
 from app.retrieval import RetrievedChunk
+from app.usage import utc_today
 
 NOW = 600.0
 QUESTION = "The butler confesses at the dinner table."
@@ -476,11 +480,72 @@ def test_anthropic_client_rejects_response_without_text(
         model.close()
 
 
+def test_anthropic_client_rejects_non_json_response(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=b"not json")
+
+    model = AnthropicAnswerModel(transport=httpx.MockTransport(handler))
+    try:
+        with pytest.raises(RuntimeError, match="not valid JSON"):
+            model.complete(system="s", user="q")
+    finally:
+        model.close()
+
+
+def test_anthropic_client_rejects_non_list_content(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"content": "hello"})
+
+    model = AnthropicAnswerModel(transport=httpx.MockTransport(handler))
+    try:
+        with pytest.raises(RuntimeError, match="content blocks"):
+            model.complete(system="s", user="q")
+    finally:
+        model.close()
+
+
+@pytest.mark.parametrize("blank_text", ["", "   "])
+def test_anthropic_client_rejects_blank_text_content(
+    monkeypatch: pytest.MonkeyPatch, blank_text: str
+) -> None:
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200, json={"content": [{"type": "text", "text": blank_text}]}
+        )
+
+    model = AnthropicAnswerModel(transport=httpx.MockTransport(handler))
+    try:
+        with pytest.raises(RuntimeError, match="text"):
+            model.complete(system="s", user="q")
+    finally:
+        model.close()
+
+
 # --- HTTP endpoints --------------------------------------------------------
 
 
 @pytest.fixture
-def api_client() -> Iterator[tuple[TestClient, FakeEmbedder, FakeAnswerModel]]:
+def api_client(
+    monkeypatch: pytest.MonkeyPatch,
+) -> Iterator[tuple[TestClient, FakeEmbedder, FakeAnswerModel]]:
+    # Neutralise daily allowances: endpoint tests share one guest IP per day.
+    for name in ("GUEST_DAILY_ASKS", "USER_DAILY_ASKS", "GLOBAL_DAILY_ASKS"):
+        monkeypatch.setenv(name, "0")
+    # Google "configured" so session identity resolution is active in tests
+    # that exercise cookies (handlers only read settings, never call Google).
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "test-client")
+    monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "test-secret")
+    config.get_settings.cache_clear()
     embedder = FakeEmbedder()
     model = FakeAnswerModel(answer="Grounded answer.")
     fastapi_app.dependency_overrides[get_embedder] = lambda: embedder
@@ -490,6 +555,7 @@ def api_client() -> Iterator[tuple[TestClient, FakeEmbedder, FakeAnswerModel]]:
             yield client, embedder, model
     finally:
         fastapi_app.dependency_overrides.clear()
+        config.get_settings.cache_clear()
 
 
 def ask_payload(show: Show, **overrides: object) -> dict[str, object]:
@@ -502,6 +568,298 @@ def ask_payload(show: Show, **overrides: object) -> dict[str, object]:
     }
     payload.update(overrides)
     return payload
+
+
+class ExplodingAnswerModel(FakeAnswerModel):
+    def complete(self, *, system: str, user: str) -> str:
+        raise RuntimeError("provider exploded at https://internal.example")
+
+
+def test_ask_endpoint_provider_failure_returns_503(
+    api_client: tuple[TestClient, FakeEmbedder, FakeAnswerModel],
+    seeded: tuple[Show, FakeEmbedder],
+) -> None:
+    client, _, _ = api_client
+    show, _ = seeded
+    fastapi_app.dependency_overrides[get_answer_model] = lambda: ExplodingAnswerModel()
+
+    response = client.post("/ask", json=ask_payload(show))
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == "AI provider unavailable"
+    assert "provider exploded" not in response.text
+
+
+def _seed_usage(session: Session, kind: str, key: str, count: int) -> None:
+    session.add(
+        AskUsage(
+            identity_kind=kind,
+            identity_key=key,
+            day=utc_today(datetime.now(UTC)),
+            count=count,
+        )
+    )
+    session.commit()
+
+
+def _delete_usage(session: Session, kind: str, key: str) -> None:
+    session.execute(
+        delete(AskUsage).where(
+            AskUsage.identity_kind == kind,
+            AskUsage.identity_key == key,
+            AskUsage.day == utc_today(datetime.now(UTC)),
+        )
+    )
+    session.commit()
+
+
+def _set_limit(monkeypatch: pytest.MonkeyPatch, **env: str) -> None:
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    config.get_settings.cache_clear()
+
+
+def _make_user(session: Session, *, disabled: bool = False) -> tuple[User, str]:
+    now = datetime.now(UTC)
+    user = User(
+        google_sub=f"g-{uuid4().hex}",
+        email="ada@example.com",
+        display_name="Ada",
+        disabled_at=now if disabled else None,
+    )
+    session.add(user)
+    session.commit()
+    raw_token = create_session(session, user.id, now=now, ttl_days=30)
+    session.commit()
+    return user, raw_token
+
+
+def _delete_user(session: Session, user: User) -> None:
+    _delete_usage(session, "user", str(user.id))
+    session.execute(delete(User).where(User.id == user.id))
+    session.commit()
+
+
+def test_ask_guest_over_daily_limit_returns_429_without_model_call(
+    api_client: tuple[TestClient, FakeEmbedder, FakeAnswerModel],
+    seeded: tuple[Show, FakeEmbedder],
+    db_session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, _, model = api_client
+    show, _ = seeded
+    _seed_usage(db_session, "guest_ip", "testclient", 1)
+    _set_limit(monkeypatch, GUEST_DAILY_ASKS="1")
+    try:
+        response = client.post("/ask", json=ask_payload(show))
+        assert response.status_code == 429
+        assert response.json()["reason"] == "guest_limit"
+        assert response.json()["detail"] == "today's free questions are used up"
+        assert int(response.headers["retry-after"]) >= 1
+        assert model.calls == []
+    finally:
+        _delete_usage(db_session, "guest_ip", "testclient")
+        config.get_settings.cache_clear()
+
+
+def test_ask_forged_cf_header_ignored_for_untrusted_peer(
+    api_client: tuple[TestClient, FakeEmbedder, FakeAnswerModel],
+    seeded: tuple[Show, FakeEmbedder],
+    db_session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, _, _model = api_client
+    show, _ = seeded
+    _seed_usage(db_session, "guest_ip", "testclient", 1)
+    _seed_usage(db_session, "guest_ip", "203.0.113.7", 1)
+    _set_limit(monkeypatch, GUEST_DAILY_ASKS="1")
+    try:
+        # Default: testclient peer is untrusted, forged CF header ignored.
+        forged = client.post(
+            "/ask",
+            json=ask_payload(show),
+            headers={"CF-Connecting-IP": "203.0.113.7"},
+        )
+        assert forged.status_code == 429
+        assert forged.json()["reason"] == "guest_limit"
+
+        # Trusted peer: the CF identity (over its limit) is denied...
+        _set_limit(monkeypatch, TRUSTED_PROXY_IPS="testclient")
+        trusted = client.post(
+            "/ask",
+            json=ask_payload(show),
+            headers={"CF-Connecting-IP": "203.0.113.7"},
+        )
+        assert trusted.status_code == 429
+        assert trusted.json()["reason"] == "guest_limit"
+
+        # ...while a different CF identity passes.
+        other = client.post(
+            "/ask",
+            json=ask_payload(show),
+            headers={"CF-Connecting-IP": "203.0.113.99"},
+        )
+        assert other.status_code == 200
+    finally:
+        _delete_usage(db_session, "guest_ip", "testclient")
+        _delete_usage(db_session, "guest_ip", "203.0.113.7")
+        _delete_usage(db_session, "guest_ip", "203.0.113.99")
+        config.get_settings.cache_clear()
+
+
+def test_ask_user_over_daily_limit_returns_429(
+    api_client: tuple[TestClient, FakeEmbedder, FakeAnswerModel],
+    seeded: tuple[Show, FakeEmbedder],
+    db_session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, _, _model = api_client
+    show, _ = seeded
+    user, raw_token = _make_user(db_session)
+    other_user, other_token = _make_user(db_session)
+    _seed_usage(db_session, "user", str(user.id), 1)
+    _set_limit(monkeypatch, USER_DAILY_ASKS="1")
+    try:
+        response = client.post(
+            "/ask",
+            json=ask_payload(show),
+            headers={"Cookie": f"wgo_session={raw_token}"},
+        )
+        assert response.status_code == 429
+        assert response.json()["reason"] == "user_limit"
+
+        ok = client.post(
+            "/ask",
+            json=ask_payload(show),
+            headers={"Cookie": f"wgo_session={other_token}"},
+        )
+        assert ok.status_code == 200
+    finally:
+        _delete_user(db_session, user)
+        _delete_user(db_session, other_user)
+        config.get_settings.cache_clear()
+
+
+def test_ask_global_limit_returns_429_for_new_identity(
+    api_client: tuple[TestClient, FakeEmbedder, FakeAnswerModel],
+    seeded: tuple[Show, FakeEmbedder],
+    db_session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, _, model = api_client
+    show, _ = seeded
+    _seed_usage(db_session, "global", "all", 1)
+    _set_limit(monkeypatch, GLOBAL_DAILY_ASKS="1")
+    try:
+        response = client.post("/ask", json=ask_payload(show))
+        assert response.status_code == 429
+        assert response.json()["reason"] == "global_limit"
+        assert response.json()["detail"] == "today's questions are used up"
+        assert model.calls == []
+    finally:
+        _delete_usage(db_session, "global", "all")
+        config.get_settings.cache_clear()
+
+
+def test_ask_disabled_account_returns_429_without_model_call(
+    api_client: tuple[TestClient, FakeEmbedder, FakeAnswerModel],
+    seeded: tuple[Show, FakeEmbedder],
+    db_session: Session,
+) -> None:
+    client, _, model = api_client
+    show, _ = seeded
+    user, raw_token = _make_user(db_session, disabled=True)
+    try:
+        response = client.post(
+            "/ask",
+            json=ask_payload(show),
+            headers={"Cookie": f"wgo_session={raw_token}"},
+        )
+        assert response.status_code == 429
+        assert response.json()["reason"] == "account_disabled"
+        assert response.json()["detail"] == "this account is disabled"
+        assert model.calls == []
+    finally:
+        _delete_user(db_session, user)
+
+
+def test_ask_insufficient_context_still_counts(
+    api_client: tuple[TestClient, FakeEmbedder, FakeAnswerModel],
+    seeded: tuple[Show, FakeEmbedder],
+    db_session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, _, _model = api_client
+    show, _ = seeded
+    _delete_usage(db_session, "guest_ip", "testclient")
+    _set_limit(monkeypatch, GUEST_DAILY_ASKS="1")
+    try:
+        first = client.post("/ask", json=ask_payload(show, timestamp_sec=10.0))
+        assert first.status_code == 200
+        assert first.json()["insufficient_context"] is True
+
+        second = client.post("/ask", json=ask_payload(show, timestamp_sec=10.0))
+        assert second.status_code == 429
+        assert second.json()["reason"] == "guest_limit"
+    finally:
+        _delete_usage(db_session, "guest_ip", "testclient")
+        config.get_settings.cache_clear()
+
+
+def test_ask_success_increments_guest_counter(
+    api_client: tuple[TestClient, FakeEmbedder, FakeAnswerModel],
+    seeded: tuple[Show, FakeEmbedder],
+    db_session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, _, _model = api_client
+    show, _ = seeded
+    _delete_usage(db_session, "guest_ip", "testclient")
+    _set_limit(monkeypatch, GUEST_DAILY_ASKS="5")
+    try:
+        response = client.post("/ask", json=ask_payload(show))
+        assert response.status_code == 200
+
+        row = db_session.scalar(
+            select(AskUsage).where(
+                AskUsage.identity_kind == "guest_ip",
+                AskUsage.identity_key == "testclient",
+                AskUsage.day == utc_today(datetime.now(UTC)),
+            )
+        )
+        assert row is not None
+        assert row.count == 1
+    finally:
+        _delete_usage(db_session, "guest_ip", "testclient")
+        config.get_settings.cache_clear()
+
+
+def test_ask_session_ignored_when_google_unconfigured(
+    api_client: tuple[TestClient, FakeEmbedder, FakeAnswerModel],
+    seeded: tuple[Show, FakeEmbedder],
+    db_session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Removing the Google env vars is the incident lever: a live session
+    # must stop conferring the user tier immediately (falls back to guest).
+    client, _, _model = api_client
+    show, _ = seeded
+    user, raw_token = _make_user(db_session)
+    _seed_usage(db_session, "user", str(user.id), 1)
+    _set_limit(monkeypatch, USER_DAILY_ASKS="1")
+    monkeypatch.delenv("GOOGLE_CLIENT_ID", raising=False)
+    monkeypatch.delenv("GOOGLE_CLIENT_SECRET", raising=False)
+    config.get_settings.cache_clear()
+    try:
+        response = client.post(
+            "/ask",
+            json=ask_payload(show),
+            headers={"Cookie": f"wgo_session={raw_token}"},
+        )
+        assert response.status_code == 200
+    finally:
+        _delete_user(db_session, user)
+        config.get_settings.cache_clear()
 
 
 def test_ask_endpoint_returns_grounded_answer(

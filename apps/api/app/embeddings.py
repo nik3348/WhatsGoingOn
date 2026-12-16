@@ -137,7 +137,10 @@ class VoyageEmbedder:
         except httpx.HTTPError as exc:
             raise RuntimeError(f"Voyage embeddings request failed: {exc}") from exc
 
-        body: Any = response.json()
+        try:
+            body: Any = response.json()
+        except ValueError as exc:
+            raise RuntimeError("Voyage response was not valid JSON") from exc
         data = body.get("data") if isinstance(body, dict) else None
         if not isinstance(data, list) or len(data) != len(texts):
             raise RuntimeError(
@@ -147,16 +150,30 @@ class VoyageEmbedder:
         items: list[dict[str, Any]] = []
         for item in data:
             if not isinstance(item, dict):
-                raise TypeError("Voyage response contained a malformed embedding")
+                raise RuntimeError(  # noqa: TRY004 — provider failures must surface as RuntimeError
+                    "Voyage response contained a malformed embedding"
+                )
             items.append(item)
-        items.sort(key=lambda item: int(item.get("index", 0)))
+        try:
+            items.sort(key=lambda item: int(item.get("index", 0)))
+        except (TypeError, ValueError) as exc:
+            raise RuntimeError(
+                "Voyage response contained a malformed embedding"
+            ) from exc
 
         vectors: list[list[float]] = []
         for item in items:
             embedding = item.get("embedding")
             if not isinstance(embedding, list):
-                raise TypeError("Voyage response contained a malformed embedding")
-            vector = [float(value) for value in embedding]
+                raise RuntimeError(  # noqa: TRY004 — provider failures must surface as RuntimeError
+                    "Voyage response contained a malformed embedding"
+                )
+            try:
+                vector = [float(value) for value in embedding]
+            except (TypeError, ValueError) as exc:
+                raise RuntimeError(
+                    "Voyage response contained a malformed embedding"
+                ) from exc
             if len(vector) != self._dimensions:
                 raise RuntimeError(
                     f"Voyage returned {len(vector)} dimensions; "

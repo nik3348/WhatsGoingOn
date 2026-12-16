@@ -61,11 +61,75 @@ it is safe to re-ingest.
   response echoes the cutoff and lists cited chunk ranges
   (`citations`). If nothing allowed is relevant enough, it returns
   `insufficient_context: true` with a fixed "not available yet" answer
-  and makes no model call.
+  and makes no model call. Daily allowances are enforced before any
+  provider call; over-limit asks return 429 with a machine-readable
+  `reason` (see Auth below).
+- `GET /auth/google/login`, `GET /auth/google/callback` — Google sign-in
+  (302 flow; see Auth below).
+- `POST /auth/logout` — end the session behind the cookie (204).
+- `GET /auth/me` — current identity for the header UI:
+  `{signed_in, sign_in_available, email, display_name}`.
 
 `/ask` needs `VOYAGE_API_KEY` (query embedding) and `ANTHROPIC_API_KEY`
 (answer model, `claude-haiku-5-5`). Missing keys produce 503, never an
-ungrounded answer.
+ungrounded answer. Provider failures during a question (outage, malformed
+response) also produce 503.
+
+## Auth (Google sign-in)
+
+Guests ask immediately under small daily allowances; Google sign-in raises
+the allowance. There are no passwords. Enforcement is in `POST /ask`
+*before* any provider call, so a denied ask spends nothing:
+
+- Guest (per client IP): `GUEST_DAILY_ASKS` (default 5/day)
+- Signed-in (per account): `USER_DAILY_ASKS` (default 50/day)
+- Global ceiling: `GLOBAL_DAILY_ASKS` (default 2000/day; `0` disables a
+  tier — unsafe for the global tier when public)
+
+Denied asks return `429 {"detail": …, "reason": …}` with `Retry-After`
+(seconds to UTC midnight). Reasons: `guest_limit`, `user_limit`,
+`global_limit`, `account_disabled`. Every accepted ask counts, including
+ones answered with "not available yet" (the embedding call is paid anyway).
+
+Routes (all on the API):
+
+- `GET /auth/google/login` — 302 to Google (404 when unconfigured).
+- `GET /auth/google/callback` — sets the `wgo_session` cookie, 302 to the
+  web app; failures redirect to `/?auth_error=sign_in_failed`.
+- `POST /auth/logout` — deletes the server session (204).
+- `GET /auth/me` — `{signed_in, sign_in_available, email, display_name}`.
+
+Setup (one-time, outside code):
+
+1. Create a Google OAuth 2.0 Web client in Google Cloud Console.
+2. Register authorized redirect URIs exactly: dev
+   `http://localhost:8000/auth/google/callback`, production
+   `https://<api-public-host>/auth/google/callback`.
+3. In root `.env`: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`,
+   `GOOGLE_REDIRECT_URI` (must match a registered URI exactly — it is
+   always sent as configured, never derived from the request Host).
+4. Optionally tune `GUEST_DAILY_ASKS` / `USER_DAILY_ASKS` /
+   `GLOBAL_DAILY_ASKS` / `SESSION_TTL_DAYS` / `TRUSTED_PROXY_IPS`.
+
+With the Google variables unset the app runs guest-only: the sign-in
+button hides and allowances still apply. To disable an abusive account,
+set `users.disabled_at` in SQL — their asks are refused immediately.
+
+Behind Traefik: do **not** enable uvicorn's `--proxy-headers` — there is
+exactly one proxy-trust layer, in the app. Uvicorn's flag rewrites the
+peer address from forwarded headers before the app sees it, which would
+defeat the app's own trusted-peer check. Instead, list the Traefik/Docker
+peer IPs in `TRUSTED_PROXY_IPS` (exact IPs only, no CIDR ranges); the app
+resolves client IPs itself from the raw peer: `CF-Connecting-IP` first,
+then `X-Forwarded-For`, only from trusted peers. Before public exposure,
+verify on the real uvicorn/Traefik/cloudflared chain both parts: (a) from
+the internet, a forged `CF-Connecting-IP`/`X-Forwarded-For` does not
+change the guest key; and (b) the uvicorn port is unreachable from outside
+the Docker network (the tunnel/Traefik path is the only way in).
+**Invariant:** `CF-Connecting-IP` is trusted only because the Cloudflare
+Tunnel is the sole ingress to the server. If origin ports are ever
+published directly to the internet, remove that trust first — anyone
+could then forge the header and reset their guest allowance at will.
 
 ## Migrations
 

@@ -1,6 +1,8 @@
 export const API_URL: string =
   import.meta.env.VITE_API_URL ?? 'http://localhost:8000'
 
+export const GOOGLE_LOGIN_URL = `${API_URL}/auth/google/login`
+
 export interface HealthResponse {
   status: 'ok' | 'error'
   db: string
@@ -51,35 +53,50 @@ export interface AskResponse {
   cutoff: Cutoff
 }
 
-/** Non-2xx API response; `status` drives the UI error copy. */
+export interface MeResponse {
+  signed_in: boolean
+  sign_in_available: boolean
+  email: string | null
+  display_name: string | null
+}
+
+/** Non-2xx API response; `status`/`reason` drive the UI error copy. */
 export class ApiError extends Error {
   readonly status: number
   readonly detail: string
+  readonly reason: string | null
 
-  constructor(status: number, detail: string) {
+  constructor(status: number, detail: string, reason: string | null = null) {
     super(detail || `Request failed (HTTP ${status})`)
     this.name = 'ApiError'
     this.status = status
     this.detail = detail
+    this.reason = reason
   }
 }
 
-async function errorDetail(response: Response): Promise<string> {
+async function errorInfo(
+  response: Response,
+): Promise<{ detail: string; reason: string | null }> {
   try {
     const body: unknown = await response.json()
-    if (body !== null && typeof body === 'object' && 'detail' in body) {
-      const detail = body.detail
-      if (typeof detail === 'string') return detail
+    if (body !== null && typeof body === 'object') {
+      const detail =
+        'detail' in body && typeof body.detail === 'string' ? body.detail : ''
+      const reason =
+        'reason' in body && typeof body.reason === 'string' ? body.reason : null
+      return { detail, reason }
     }
   } catch {
     // Non-JSON error body; fall through to the status-only message.
   }
-  return ''
+  return { detail: '', reason: null }
 }
 
 async function throwIfNotOk(response: Response): Promise<void> {
   if (!response.ok) {
-    throw new ApiError(response.status, await errorDetail(response))
+    const { detail, reason } = await errorInfo(response)
+    throw new ApiError(response.status, detail, reason)
   }
 }
 
@@ -110,9 +127,30 @@ export async function askQuestion(
 ): Promise<AskResponse> {
   const response = await fetchImpl(`${API_URL}/ask`, {
     method: 'POST',
+    credentials: 'include',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(request),
   })
   await throwIfNotOk(response)
   return (await response.json()) as AskResponse
+}
+
+/** GET /auth/me for the header sign-in UI; session cookie rides along. */
+export async function fetchMe(
+  fetchImpl: typeof fetch = fetch,
+): Promise<MeResponse> {
+  const response = await fetchImpl(`${API_URL}/auth/me`, {
+    credentials: 'include',
+  })
+  await throwIfNotOk(response)
+  return (await response.json()) as MeResponse
+}
+
+/** POST /auth/logout; deletes the server session behind the cookie. */
+export async function logout(fetchImpl: typeof fetch = fetch): Promise<void> {
+  const response = await fetchImpl(`${API_URL}/auth/logout`, {
+    method: 'POST',
+    credentials: 'include',
+  })
+  await throwIfNotOk(response)
 }

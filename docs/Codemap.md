@@ -16,7 +16,8 @@ Steps 0a–5 done and verified on 2026-12-14: API serves `/health`, `/shows`, an
     `FAKE_PROVIDERS` (exact `"1"`, dev only);
     `EMBEDDING_MODEL`/`EMBEDDING_DIMENSIONS`/`ANSWER_MODEL` constants
   - `app/db.py` — engine, `SessionLocal`, `ping_db()`
-  - `app/models.py` — `Base`, Show, Season, Episode, Cue, Chunk
+  - `app/models.py` — `Base`, Show, Season, Episode, Cue, Chunk, User,
+    AuthSession, OAuthState, AskUsage
   - `app/subtitles.py` — SRT/VTT parser (`parse_file`, `ParsedCue`)
   - `app/chunking.py` — `chunk_cues`, `ChunkingConfig` (gap 1.5s,
     duration 30s, 500 chars); sorted cues, `end_sec` = max cue end
@@ -31,13 +32,21 @@ Steps 0a–5 done and verified on 2026-12-14: API serves `/health`, `/shows`, an
     `FakeAnswerModel` + `AnthropicAnswerModel` (`claude-haiku-5-5`)
   - `app/api.py` — `POST /ask`, `GET /shows`, request/response schemas,
     provider dependencies (fakes via `FAKE_PROVIDERS=1` or test
-    `dependency_overrides`)
+    `dependency_overrides`); `/ask` enforces daily allowances first
+  - `app/auth.py` — Google OAuth client (`GoogleOAuthClient`, httpx),
+    DB sessions (`wgo_session` cookie, hashed tokens), OAuth state,
+    identity resolution, Origin CSRF check, `/auth/*` routes
+  - `app/usage.py` — client-IP resolution (CF/XFF behind trusted proxies
+    only), UTC-day helpers, atomic `ask_usage` upsert counters,
+    `LimitDecision`
   - `alembic/versions/0001_enable_pgvector.py`,
-    `0002_initial_schema.py`; `alembic/env.py` uses `Base.metadata`
+    `0002_initial_schema.py`, `0003_auth_usage.py`; `alembic/env.py` uses
+    `Base.metadata`
   - `live_eval.py` (apps/api root) — opt-in live Voyage/Anthropic eval CLI
     over Harbor Lights, dry-run default; paid calls only with `--run`
   - `tests/` — health, models, config, subtitles, chunking, embeddings,
-    ingestion, retrieval, answering/endpoints, demo spoiler-eval sweep,
+    usage counters, auth/Google client, ingestion, retrieval,
+    answering/endpoints, demo spoiler-eval sweep,
     live-eval case-data validation (DB tests skip when Postgres is
     unreachable); fixtures under `tests/fixtures/`
 - `apps/web/` — TanStack Start (React, Vite), package name `web`
@@ -73,6 +82,14 @@ Steps 0a–5 done and verified on 2026-12-14: API serves `/health`, `/shows`, an
   embedding_model text NOT NULL)`
 - Index `ix_chunks_cutoff` on `(show_id, season, episode, end_sec)`.
   No ANN index for MVP: exact scan after the cutoff filter.
+- `users(id, google_sub unique, email, display_name, created_at,
+  disabled_at)` — identity key is Google `sub`, never email.
+- `sessions(id, user_id→users CASCADE, token_hash unique, created_at,
+  expires_at)` — only SHA-256 hashes of cookie tokens are stored.
+- `oauth_states(state_hash PK, expires_at)` — single-use OAuth `state`s.
+- `ask_usage(identity_kind, identity_key, day, count)` — composite PK;
+  kind is `guest_ip` | `user` | `global`; incremented atomically
+  (upsert … RETURNING) per accepted ask.
 
 ## Embeddings
 
@@ -107,7 +124,12 @@ knowledge, and speculation; citations mirror the chunks sent. With no
 chunk within threshold it returns `INSUFFICIENT_CONTEXT_ANSWER` without
 calling the model. `POST /ask` computes the cutoff from the request and
 echoes it; `GET /shows` exposes only the show slug/title and season/episode
-numbers — no episode titles, chunk text, or timestamps.
+numbers — no episode titles, chunk text, or timestamps. Before answering,
+`/ask` resolves identity (session cookie → user, else guest IP via
+`app/usage.py`) and enforces persisted daily allowances (guest/user/global)
+with reasoned 429s — a denied ask makes no provider call. Optional Google
+sign-in (`app/auth.py`, no passwords) raises the allowance per account;
+unset Google env vars = guest-only mode.
 
 ## Demo evaluation
 

@@ -12,6 +12,10 @@ never reveal anything from later than that point.
   citations) plus an API `/health` status.
 - `apps/api` — FastAPI, SQLAlchemy 2 (sync, psycopg), Alembic, uv.
   Entrypoint `app.main:app`; models in `app/models.py`.
+- Auth: guest-first — anonymous asks under per-IP daily allowances
+  (`app/usage.py` counters in Postgres), optional Google sign-in
+  (`app/auth.py`, DB sessions, no passwords) raises the per-account cap;
+  setup/trust notes in `apps/api/README.md` “Auth”.
 - PostgreSQL + pgvector via Docker Compose (service `db`,
   `pgvector/pgvector:pg17`, volume `pgdata`).
 - Python 3.13 (`apps/api/.python-version`), Node 22, pnpm 12 (corepack;

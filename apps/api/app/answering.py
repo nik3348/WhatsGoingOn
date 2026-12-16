@@ -126,10 +126,15 @@ class AnthropicAnswerModel:
         except httpx.HTTPError as exc:
             raise RuntimeError(f"Claude request failed: {exc}") from exc
 
-        body: Any = response.json()
+        try:
+            body: Any = response.json()
+        except ValueError as exc:
+            raise RuntimeError("Claude response was not valid JSON") from exc
         content = body.get("content") if isinstance(body, dict) else None
         if not isinstance(content, list):
-            raise TypeError("Claude response did not contain content blocks")
+            raise RuntimeError(  # noqa: TRY004 — provider failures must surface as RuntimeError
+                "Claude response did not contain content blocks"
+            )
         texts = [
             block["text"]
             for block in content
@@ -139,7 +144,10 @@ class AnthropicAnswerModel:
         ]
         if not texts:
             raise RuntimeError("Claude response contained no text blocks")
-        return "\n".join(texts)
+        answer = "\n".join(texts)
+        if not answer.strip():
+            raise RuntimeError("Claude response contained no text blocks")
+        return answer
 
     def close(self) -> None:
         if self._owns_client:

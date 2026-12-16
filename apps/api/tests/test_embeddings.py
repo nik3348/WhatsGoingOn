@@ -171,6 +171,109 @@ def test_voyage_embedder_rejects_wrong_dimension(
         embedder.close()
 
 
+def test_voyage_embedder_rejects_non_json_response(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("VOYAGE_API_KEY", "test-key")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=b"not json")
+
+    embedder = VoyageEmbedder(transport=httpx.MockTransport(handler))
+    try:
+        with pytest.raises(RuntimeError, match="not valid JSON"):
+            embedder.embed_documents(["one"])
+    finally:
+        embedder.close()
+
+
+def test_voyage_embedder_rejects_malformed_embedding_item(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("VOYAGE_API_KEY", "test-key")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "data": [{"object": "embedding", "index": 0, "embedding": "nope"}],
+                "object": "list",
+                "model": EMBEDDING_MODEL,
+            },
+        )
+
+    embedder = VoyageEmbedder(transport=httpx.MockTransport(handler))
+    try:
+        with pytest.raises(RuntimeError, match="malformed"):
+            embedder.embed_documents(["one"])
+    finally:
+        embedder.close()
+
+
+def test_voyage_embedder_rejects_bad_index(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("VOYAGE_API_KEY", "test-key")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "data": [
+                    {
+                        "object": "embedding",
+                        "index": "leaky-token",
+                        "embedding": [0.0] * EMBEDDING_DIMENSIONS,
+                    }
+                ],
+                "object": "list",
+                "model": EMBEDDING_MODEL,
+            },
+        )
+
+    embedder = VoyageEmbedder(transport=httpx.MockTransport(handler))
+    try:
+        with pytest.raises(RuntimeError, match="malformed") as exc_info:
+            embedder.embed_documents(["one"])
+        assert "leaky-token" not in str(exc_info.value)
+    finally:
+        embedder.close()
+
+
+@pytest.mark.parametrize(
+    "bad_value",
+    ["leaky-token", None],
+)
+def test_voyage_embedder_rejects_non_numeric_embedding_values(
+    monkeypatch: pytest.MonkeyPatch, bad_value: object
+) -> None:
+    monkeypatch.setenv("VOYAGE_API_KEY", "test-key")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "data": [
+                    {
+                        "object": "embedding",
+                        "index": 0,
+                        "embedding": [bad_value] * EMBEDDING_DIMENSIONS,
+                    }
+                ],
+                "object": "list",
+                "model": EMBEDDING_MODEL,
+            },
+        )
+
+    embedder = VoyageEmbedder(transport=httpx.MockTransport(handler))
+    try:
+        with pytest.raises(RuntimeError, match="malformed") as exc_info:
+            embedder.embed_documents(["one"])
+        assert "leaky-token" not in str(exc_info.value)
+    finally:
+        embedder.close()
+
+
 def test_voyage_embedder_empty_documents_make_no_request(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -85,3 +85,81 @@ def test_provider_dependencies_503_without_keys_or_fake_mode(
 
     assert embedder_exc.value.status_code == 503
     assert model_exc.value.status_code == 503
+
+
+@pytest.mark.parametrize(
+    ("env", "field", "expected"),
+    [
+        ("GUEST_DAILY_ASKS", "guest_daily_asks", 3),
+        ("USER_DAILY_ASKS", "user_daily_asks", 0),
+        ("GLOBAL_DAILY_ASKS", "global_daily_asks", 2000),
+        ("SESSION_TTL_DAYS", "session_ttl_days", 7),
+    ],
+)
+def test_settings_read_auth_ints(
+    monkeypatch: pytest.MonkeyPatch, env: str, field: str, expected: int
+) -> None:
+    monkeypatch.setenv(env, str(expected))
+
+    assert getattr(Settings.from_env(), field) == expected
+
+
+@pytest.mark.parametrize(
+    ("env", "field", "default"),
+    [
+        ("GUEST_DAILY_ASKS", "guest_daily_asks", 5),
+        ("SESSION_TTL_DAYS", "session_ttl_days", 30),
+    ],
+)
+def test_settings_auth_ints_fall_back_on_garbage(
+    monkeypatch: pytest.MonkeyPatch, env: str, field: str, default: int
+) -> None:
+    monkeypatch.setenv(env, "abc")
+
+    assert getattr(Settings.from_env(), field) == default
+
+
+def test_settings_defaults_auth(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in (
+        "GUEST_DAILY_ASKS",
+        "USER_DAILY_ASKS",
+        "GLOBAL_DAILY_ASKS",
+        "GOOGLE_CLIENT_ID",
+        "GOOGLE_CLIENT_SECRET",
+        "GOOGLE_REDIRECT_URI",
+        "SESSION_TTL_DAYS",
+        "TRUSTED_PROXY_IPS",
+    ):
+        monkeypatch.delenv(name, raising=False)
+
+    settings = Settings.from_env()
+
+    assert settings.guest_daily_asks == 5
+    assert settings.user_daily_asks == 50
+    assert settings.global_daily_asks == 2000
+    assert settings.session_ttl_days == 30
+    assert settings.google_client_id == ""
+    assert settings.google_client_secret == ""
+    assert settings.google_redirect_uri == "http://localhost:8000/auth/google/callback"
+    assert settings.trusted_proxy_ips == ("127.0.0.1",)
+    assert settings.google_configured is False
+
+
+def test_settings_google_configured(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "  abc  ")
+    monkeypatch.setenv("GOOGLE_CLIENT_SECRET", " xyz ")
+    settings = Settings.from_env()
+    assert settings.google_client_id == "abc"
+    assert settings.google_client_secret == "xyz"
+    assert settings.google_configured is True
+
+    monkeypatch.delenv("GOOGLE_CLIENT_SECRET", raising=False)
+    assert Settings.from_env().google_configured is False
+
+
+def test_settings_trusted_proxy_ips_parsing(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TRUSTED_PROXY_IPS", "10.0.0.1, 172.18.0.1")
+    assert Settings.from_env().trusted_proxy_ips == ("10.0.0.1", "172.18.0.1")
+
+    monkeypatch.setenv("TRUSTED_PROXY_IPS", "")
+    assert Settings.from_env().trusted_proxy_ips == ()

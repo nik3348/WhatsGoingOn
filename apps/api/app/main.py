@@ -7,6 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.api import router
+from app.auth import router as auth_router
 from app.config import get_settings
 from app.db import ping_db
 
@@ -16,13 +17,17 @@ if get_settings().fake_providers:
         "FAKE_PROVIDERS=1: using deterministic fake embedder/answer model "
         "(dev only — never enable in production)"
     )
+if not get_settings().google_configured:
+    logging.getLogger(__name__).info("Google sign-in not configured; guest-only mode")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[get_settings().web_origin],
+    allow_credentials=True,
     allow_methods=["GET", "POST"],
     allow_headers=["*"],
 )
 app.include_router(router)
+app.include_router(auth_router)
 
 
 @app.get("/health")

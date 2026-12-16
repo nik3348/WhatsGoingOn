@@ -1,8 +1,21 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-import type { AskResponse, HealthResponse, ShowSummary } from '../lib/api'
-import { ApiError, askQuestion, fetchHealth, fetchShows } from '../lib/api'
+import type {
+  AskResponse,
+  HealthResponse,
+  MeResponse,
+  ShowSummary,
+} from '../lib/api'
+import {
+  ApiError,
+  GOOGLE_LOGIN_URL,
+  askQuestion,
+  fetchHealth,
+  fetchMe,
+  fetchShows,
+  logout,
+} from '../lib/api'
 import { formatMmSs, parseMmSs } from '../lib/timestamp'
 
 export const Route = createFileRoute('/')({ component: Home })
@@ -31,6 +44,20 @@ function firstSelection(shows: Array<ShowSummary>) {
 
 function errorMessage(error: unknown): string {
   if (error instanceof ApiError) {
+    if (error.status === 429) {
+      switch (error.reason) {
+        case 'guest_limit':
+          return "Today's free questions are used up. Sign in for more questions."
+        case 'user_limit':
+          return "You've reached today's question limit — it resets at midnight."
+        case 'global_limit':
+          return "Today's questions are all used up — please come back tomorrow."
+        case 'account_disabled':
+          return 'This account is disabled.'
+        default:
+          break
+      }
+    }
     if (error.status === 503) {
       return 'The answering service is unavailable right now. Please try again later.'
     }
@@ -58,6 +85,9 @@ function Home() {
   const [pending, setPending] = useState(false)
   const [result, setResult] = useState<AskResponse | null>(null)
   const [submitError, setSubmitError] = useState<string | null>(null)
+  const [me, setMe] = useState<MeResponse | null>(null)
+  const [authError, setAuthError] = useState(false)
+  const [limitReason, setLimitReason] = useState<string | null>(null)
   const requestId = useRef(0)
 
   const loadShows = useCallback(async () => {
@@ -92,6 +122,21 @@ function Home() {
           })
         }
       })
+
+    fetchMe()
+      .then((data) => {
+        if (active) setMe(data)
+      })
+      .catch(() => {
+        if (active) setMe(null)
+      })
+
+    if (
+      new URLSearchParams(window.location.search).get('auth_error') ===
+      'sign_in_failed'
+    ) {
+      setAuthError(true)
+    }
 
     void loadShows()
 
@@ -157,6 +202,7 @@ function Home() {
     const id = ++requestId.current
     setPending(true)
     setSubmitError(null)
+    setLimitReason(null)
     setResult(null)
     try {
       const answer = await askQuestion({
@@ -169,12 +215,33 @@ function Home() {
       if (requestId.current === id) setResult(answer)
     } catch (error: unknown) {
       if (requestId.current !== id) return
-      setSubmitError(errorMessage(error))
+      const reason = error instanceof ApiError ? error.reason : null
+      setLimitReason(reason)
+      setSubmitError(
+        reason === 'guest_limit' && !me?.sign_in_available
+          ? "Today's free questions are used up — please come back tomorrow."
+          : errorMessage(error),
+      )
       if (error instanceof ApiError && error.status === 404) {
         void loadShows()
       }
     } finally {
       if (requestId.current === id) setPending(false)
+    }
+  }
+
+  async function handleSignOut() {
+    try {
+      await logout()
+    } catch {
+      // Local sign-out state clears either way; the server session may
+      // already be gone, which is the same end state.
+    } finally {
+      setMe((prev) =>
+        prev
+          ? { ...prev, signed_in: false, email: null, display_name: null }
+          : prev,
+      )
     }
   }
 
@@ -197,6 +264,28 @@ function Home() {
           <p data-testid="api-status">API unavailable: {health.message}</p>
         )}
       </section>
+
+      {authError && (
+        <p data-testid="auth-error" role="alert" className="error-text">
+          Sign-in failed — please try again.
+        </p>
+      )}
+      {me?.signed_in ? (
+        <p data-testid="signed-in-as">
+          Signed in as {me.display_name ?? me.email}{' '}
+          <button
+            type="button"
+            data-testid="sign-out-button"
+            onClick={() => void handleSignOut()}
+          >
+            Sign out
+          </button>
+        </p>
+      ) : me?.sign_in_available ? (
+        <a data-testid="sign-in-link" href={GOOGLE_LOGIN_URL}>
+          Sign in with Google
+        </a>
+      ) : null}
 
       <section>
         <h2>Ask about this scene</h2>
@@ -320,6 +409,14 @@ function Home() {
         {submitError !== null && (
           <p data-testid="form-error" role="alert" className="error-text">
             {submitError}
+          </p>
+        )}
+        {limitReason === 'guest_limit' && me?.sign_in_available && (
+          <p>
+            <a data-testid="sign-in-link-limit" href={GOOGLE_LOGIN_URL}>
+              Sign in with Google
+            </a>{' '}
+            for more questions.
           </p>
         )}
       </section>

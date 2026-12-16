@@ -5,12 +5,13 @@ Spoiler invariant (AGENTS.md): every chunk carries denormalised
 filter runs on the chunks table alone, before any vector ranking.
 """
 
-from datetime import datetime
+from datetime import date, datetime
 
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
     BigInteger,
     CheckConstraint,
+    Date,
     DateTime,
     Float,
     ForeignKey,
@@ -137,3 +138,64 @@ class Chunk(Base):
     embedding_model: Mapped[str] = mapped_column(String(120))
 
     episode_row: Mapped[Episode] = relationship(back_populates="chunks")
+
+
+class User(Base):
+    """A viewer who signed in with Google (identity key: `google_sub`)."""
+
+    __tablename__ = "users"
+    __table_args__ = (UniqueConstraint("google_sub", name="uq_users_google_sub"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    google_sub: Mapped[str] = mapped_column(String(255))
+    email: Mapped[str | None] = mapped_column(String(320))
+    display_name: Mapped[str | None] = mapped_column(String(300))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    disabled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    sessions: Mapped[list["AuthSession"]] = relationship(
+        back_populates="user", cascade="all, delete-orphan"
+    )
+
+
+class AuthSession(Base):
+    """Server-side login session; only the token hash is stored."""
+
+    __tablename__ = "sessions"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+    user: Mapped[User] = relationship(back_populates="sessions")
+
+
+class OAuthState(Base):
+    """Single-use Google OAuth `state` values (hashes), pre-login."""
+
+    __tablename__ = "oauth_states"
+
+    state_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class AskUsage(Base):
+    """Daily ask counters keyed by guest IP, user, or the global bucket."""
+
+    __tablename__ = "ask_usage"
+    __table_args__ = (
+        CheckConstraint("count >= 0", name="ck_ask_usage_count_non_negative"),
+    )
+
+    identity_kind: Mapped[str] = mapped_column(String(16), primary_key=True)
+    identity_key: Mapped[str] = mapped_column(String(255), primary_key=True)
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    count: Mapped[int] = mapped_column(Integer, default=0)

@@ -29,6 +29,13 @@ EMBEDDING_DIMENSIONS = 1024
 ANSWER_MODEL = "claude-haiku-5-5"
 
 
+def _env_int(name: str, default: int) -> int:
+    try:
+        return int(os.getenv(name, str(default)))
+    except ValueError:
+        return default
+
+
 @dataclass(frozen=True)
 class Settings:
     database_url: str
@@ -36,6 +43,22 @@ class Settings:
     # Dev-only: swap Voyage/Anthropic for deterministic fakes so the web UI
     # can be exercised without provider keys. Never enable in production.
     fake_providers: bool = False
+    # Daily ask allowances (0 disables that tier). GLOBAL_DAILY_ASKS=0 removes
+    # the hard spend ceiling — local dev only, unsafe when public.
+    guest_daily_asks: int = 5
+    user_daily_asks: int = 50
+    global_daily_asks: int = 2000
+    # Google sign-in (optional: unset = guest-only mode).
+    google_client_id: str = ""
+    google_client_secret: str = ""
+    google_redirect_uri: str = "http://localhost:8000/auth/google/callback"
+    session_ttl_days: int = 30
+    # Direct peers allowed to assert CF-Connecting-IP / X-Forwarded-For.
+    trusted_proxy_ips: tuple[str, ...] = ("127.0.0.1",)
+
+    @property
+    def google_configured(self) -> bool:
+        return bool(self.google_client_id.strip() and self.google_client_secret.strip())
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -48,6 +71,21 @@ class Settings:
             database_url=f"postgresql+psycopg://{user}:{password}@{host}:{port}/{db}",
             web_origin=os.getenv("WEB_ORIGIN", "http://localhost:3000"),
             fake_providers=os.getenv("FAKE_PROVIDERS", "") == "1",
+            guest_daily_asks=_env_int("GUEST_DAILY_ASKS", 5),
+            user_daily_asks=_env_int("USER_DAILY_ASKS", 50),
+            global_daily_asks=_env_int("GLOBAL_DAILY_ASKS", 2000),
+            google_client_id=os.getenv("GOOGLE_CLIENT_ID", "").strip(),
+            google_client_secret=os.getenv("GOOGLE_CLIENT_SECRET", "").strip(),
+            google_redirect_uri=os.getenv(
+                "GOOGLE_REDIRECT_URI",
+                "http://localhost:8000/auth/google/callback",
+            ).strip(),
+            session_ttl_days=_env_int("SESSION_TTL_DAYS", 30),
+            trusted_proxy_ips=tuple(
+                p.strip()
+                for p in os.getenv("TRUSTED_PROXY_IPS", "127.0.0.1").split(",")
+                if p.strip()
+            ),
         )
 
 

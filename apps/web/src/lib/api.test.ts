@@ -1,6 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { ApiError, API_URL, askQuestion, fetchHealth, fetchShows } from './api'
+import {
+  ApiError,
+  API_URL,
+  askQuestion,
+  fetchHealth,
+  fetchMe,
+  fetchShows,
+  logout,
+} from './api'
 
 function jsonResponse(body: unknown, status: number): Response {
   return new Response(JSON.stringify(body), {
@@ -93,6 +101,7 @@ describe('askQuestion', () => {
     await expect(askQuestion(request, fetchMock)).resolves.toEqual(payload)
     expect(fetchMock).toHaveBeenCalledWith(`${API_URL}/ask`, {
       method: 'POST',
+      credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(request),
     })
@@ -112,11 +121,62 @@ describe('askQuestion', () => {
     })
   })
 
+  it('parses the reason from a 429 limit response', async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse(
+        { detail: "today's free questions are used up", reason: 'guest_limit' },
+        429,
+      ),
+    )
+
+    await expect(askQuestion(request, fetchMock)).rejects.toMatchObject({
+      status: 429,
+      reason: 'guest_limit',
+    })
+  })
+
   it('throws an ApiError on a non-JSON error body', async () => {
     const fetchMock = vi.fn(async () => new Response('boom', { status: 502 }))
 
     await expect(askQuestion(request, fetchMock)).rejects.toMatchObject({
       status: 502,
+    })
+  })
+})
+
+describe('fetchMe', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('requests /auth/me with credentials and returns the payload', async () => {
+    const payload = {
+      signed_in: true,
+      sign_in_available: true,
+      email: 'ada@example.com',
+      display_name: 'Ada',
+    }
+    const fetchMock = vi.fn(async () => jsonResponse(payload, 200))
+
+    await expect(fetchMe(fetchMock)).resolves.toEqual(payload)
+    expect(fetchMock).toHaveBeenCalledWith(`${API_URL}/auth/me`, {
+      credentials: 'include',
+    })
+  })
+})
+
+describe('logout', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('posts to /auth/logout with credentials', async () => {
+    const fetchMock = vi.fn(async () => new Response(null, { status: 204 }))
+
+    await expect(logout(fetchMock)).resolves.toBeUndefined()
+    expect(fetchMock).toHaveBeenCalledWith(`${API_URL}/auth/logout`, {
+      method: 'POST',
+      credentials: 'include',
     })
   })
 })
