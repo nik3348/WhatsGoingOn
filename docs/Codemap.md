@@ -157,11 +157,9 @@ commands in `data/demo/README.md`).
 
 ## Open TODOs
 
-- Deferred audit notes (non-blocking, from Step 3 review): redundant
-  show lookup per ask (`answering.py` + `retrieval.py` both select the
-  show by slug); provider dependencies resolve before the 404 checks, so
-  a keyless deployment returns 503 even for an unknown show. Note
-  `FAKE_PROVIDERS=1` masks that divergence in dev (fakes never 503, so
-  unknown show ⇒ 404 there vs 503 keyless-real).
-- Add an ANN index only when data volume justifies it; revisit chunk
-  constants and the pgvector index choice then.
+- ANN index + chunk-constant tuning: consciously deferred (measured
+  2026-12-16: 13 chunks / 4 episodes / 2 shows in the dev DB). Exact
+  scan after the cutoff filter stands until volume grows by orders of
+  magnitude or latency/recall hurts; tune chunk constants only against
+  `live_eval --run` results on real vectors (pending provider keys),
+  not the fake-embedder sweep. Revisit both then.
