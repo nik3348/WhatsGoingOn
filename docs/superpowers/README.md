@@ -1,0 +1,16 @@
+# Specs and plans (SDD index)
+
+Spec-driven work lives here: `specs/YYYY-MM-DD-<slug>-design.md` →
+`plans/YYYY-MM-DD-<slug>.md`. Lifecycle: **draft → approved →
+implemented** (date + commit recorded here and in the spec's Status
+line). When a plan lands squashed or reordered, note that here instead
+of retro-ticking its checkboxes, which stay frozen as written.
+
+| Work | Spec | Plan | Status |
+|---|---|---|---|
+| Auth: guest taste, Google sign-in, per-identity caps | `specs/2026-12-16-auth-design.md` | `plans/2026-12-16-authentication.md` | Implemented 2026-12-16, commit `37002cd` (squashed from 16 per-task commits) |
+| Audit must-fix (provider 503s, rate limiting, Postgres bind) | none — the plan is the spec (audit findings reproduced in its Goal/Constraints) | `plans/2026-12-16-audit-must-fix.md` | Tasks 1 & 3 implemented 2026-12-16, commit `37002cd`; Task 2 superseded by the auth design above |
+
+Steps 0–5 (schema, ingestion, retrieval, `/ask`, web UI, demo eval)
+predate this index; their standing spec is `AGENTS.md` plus the test
+suites, checkpointed in `docs/Codemap.md`.

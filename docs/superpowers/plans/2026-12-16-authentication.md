@@ -1,5 +1,7 @@
 # Authentication Implementation Plan
 
+> **Status:** implemented 2026-12-16 in commit `37002cd` (squashed from 16 per-task commits; checkboxes below frozen as written, not retro-ticked). See `docs/superpowers/README.md`.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Guests ask immediately under a small per-IP daily allowance; when it runs out they sign in with Google (one click, no passwords) for a larger per-account allowance — with per-identity and global daily caps enforced in `POST /ask` before any paid provider call.

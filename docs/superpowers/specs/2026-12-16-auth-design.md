@@ -1,6 +1,6 @@
 # Auth Design — Guest Taste, Google Sign-In, Per-Identity Caps
 
-Status: draft for owner approval. Date: 2026-12-16.
+Status: implemented 2026-12-16 (commit `37002cd`; see `docs/superpowers/README.md`).
 Related: `docs/superpowers/plans/2026-12-16-audit-must-fix.md` (must-fix plan).
 
 ## 1. Intent and why

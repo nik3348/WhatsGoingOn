@@ -141,6 +141,11 @@ touching retrieval).
 ## Workflow rules
 
 - Scope non-trivial features in Plan mode first; implement in Build mode.
+- Spec-driven work lives in `docs/superpowers/` (`specs/YYYY-MM-DD-<slug>-design.md`
+  → `plans/`, indexed in `docs/superpowers/README.md`): lifecycle draft →
+  approved → implemented (date + commit in the index and spec Status line);
+  freeze plan checkboxes at implementation, don't retro-tick. Update
+  `docs/Codemap.md` in the same change that lands a plan.
 - Do not `git init`, scaffold apps, or add MCP servers unless explicitly asked.
 - Once git exists, run independent work in separate worktrees.
 - Keep this file compact: only facts an agent would otherwise miss. Delete

@@ -1,5 +1,7 @@
 # Audit Must-Fix Implementation Plan
 
+> **Status:** Tasks 1 & 3 implemented 2026-12-16 in commit `37002cd`; Task 2 superseded by the auth design (see note at Task 2). Checkboxes below frozen as written, not retro-ticked. See `docs/superpowers/README.md`.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Close the three must-fix audit findings: provider failures return clean 503s, strangers cannot burn the owner's paid Voyage/Anthropic keys, and the Postgres port binds to localhost only. (Update 2026-12-16: finding 1's fix moved to the auth design — see Task 2 note.)
