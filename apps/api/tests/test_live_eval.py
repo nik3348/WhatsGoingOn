@@ -8,7 +8,15 @@ consistent with the demo corpus.
 
 import pytest
 
-from live_eval import CASES, context_section, demo_chunk_texts, main, validate_cases
+from app import config
+from live_eval import (
+    CASES,
+    context_section,
+    demo_chunk_texts,
+    effective_threshold,
+    main,
+    validate_cases,
+)
 
 
 def _is_allowed(
@@ -82,6 +90,41 @@ def test_dry_run_main_prints_plan(capsys: pytest.CaptureFixture[str]) -> None:
     assert "dry-run" in out
     for case in CASES:
         assert case.name in out
+
+
+def test_dry_run_prints_default_threshold(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.delenv("MAX_CONTEXT_DISTANCE", raising=False)
+    config.get_settings.cache_clear()
+    try:
+        assert main([]) == 0
+    finally:
+        config.get_settings.cache_clear()
+    out = capsys.readouterr().out
+    assert "Relevance threshold: 0.5" in out
+
+
+def test_threshold_override_shows_in_dry_run_and_env_applies(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(["--threshold", "0.25"]) == 0
+    out = capsys.readouterr().out
+    assert "0.25" in out
+
+    monkeypatch.setenv("MAX_CONTEXT_DISTANCE", "0.4")
+    config.get_settings.cache_clear()
+    try:
+        assert effective_threshold(None) == 0.4
+    finally:
+        config.get_settings.cache_clear()
+
+
+@pytest.mark.parametrize("value", ["-0.1", "2.5", "abc"])
+def test_invalid_threshold_is_rejected(value: str) -> None:
+    with pytest.raises(SystemExit) as excinfo:
+        main(["--threshold", value])
+    assert excinfo.value.code == 2
 
 
 def test_cleanup_without_run_is_rejected() -> None:
