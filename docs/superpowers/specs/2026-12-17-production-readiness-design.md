@@ -1,7 +1,7 @@
 # Production Readiness Roadmap Design
 
 Status: approved 2026-12-17; item 1 implemented 2026-12-17 (commits
-`19516a8`..`a5d138b`, see `docs/superpowers/README.md`); items 2–8
+`19516a8`..`9f860cc`, see `docs/superpowers/README.md`); items 2–8
 pending.
 Related: `docs/superpowers/plans/2026-12-17-real-provider-validation.md`
 (item 1).
