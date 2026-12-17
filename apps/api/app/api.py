@@ -131,7 +131,9 @@ def get_embedder() -> Iterator[Embedder]:
         yield FakeEmbedder()
         return
     try:
-        embedder = VoyageEmbedder()
+        # Interactive asks fail fast on provider rate limits rather than
+        # holding a request/connection through long backoff sleeps.
+        embedder = VoyageEmbedder(max_rate_limit_retries=0)
     except RuntimeError:
         yield _UnconfiguredEmbedder()
         return

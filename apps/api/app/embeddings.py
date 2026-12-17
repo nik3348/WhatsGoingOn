@@ -9,6 +9,7 @@ Chunks are embedded with ``input_type="document"`` and questions with
 from __future__ import annotations
 
 import hashlib
+import math
 import os
 import time
 from types import TracebackType
@@ -77,11 +78,15 @@ class VoyageEmbedder:
         timeout: float = 30.0,
         transport: httpx.BaseTransport | None = None,
         client: httpx.Client | None = None,
+        max_rate_limit_retries: int = _RATE_LIMIT_RETRIES,
     ) -> None:
         if client is not None and transport is not None:
             raise ValueError("pass either client or transport, not both")
         if dimensions <= 0:
             raise ValueError("dimensions must be positive")
+        if max_rate_limit_retries < 0:
+            raise ValueError("max_rate_limit_retries must be non-negative")
+        self._max_rate_limit_retries = max_rate_limit_retries
 
         api_key = os.environ.get(VOYAGE_API_KEY_ENV, "").strip()
         if not api_key:
@@ -134,17 +139,22 @@ class VoyageEmbedder:
             "input_type": input_type,
             "output_dimension": self._dimensions,
         }
-        for attempt in range(_RATE_LIMIT_RETRIES + 1):
+        for attempt in range(self._max_rate_limit_retries + 1):
             try:
                 response = self._client.post("/embeddings", json=payload)
-                if response.status_code == 429 and attempt < _RATE_LIMIT_RETRIES:
+                if (
+                    response.status_code == 429
+                    and attempt < self._max_rate_limit_retries
+                ):
                     wait = _RATE_LIMIT_DEFAULT_WAIT
                     retry_after = response.headers.get("Retry-After", "").strip()
                     if retry_after:
                         try:
-                            wait = max(0.0, float(retry_after))
+                            parsed = float(retry_after)
                         except ValueError:
-                            pass
+                            parsed = math.nan
+                        if math.isfinite(parsed):
+                            wait = min(max(parsed, 0.0), _RATE_LIMIT_DEFAULT_WAIT)
                     time.sleep(wait)
                     continue
                 response.raise_for_status()

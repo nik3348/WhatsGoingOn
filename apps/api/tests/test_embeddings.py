@@ -365,6 +365,66 @@ def test_voyage_embedder_gives_up_after_three_429_retries(
     assert sleeps == [1.0, 1.0, 1.0]
 
 
+@pytest.mark.parametrize("retry_after", ["inf", "nan", "3600"])
+def test_voyage_embedder_429_clamps_bad_retry_after(
+    monkeypatch: pytest.MonkeyPatch, retry_after: str
+) -> None:
+    monkeypatch.setenv("VOYAGE_API_KEY", "test-key")
+    sleeps: list[float] = []
+    monkeypatch.setattr("app.embeddings.time.sleep", sleeps.append)
+    calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return httpx.Response(429, headers={"Retry-After": retry_after})
+        return httpx.Response(
+            200,
+            json={
+                "data": [
+                    {"object": "embedding", "index": 0, "embedding": [0.1] * 1024}
+                ],
+                "object": "list",
+                "model": EMBEDDING_MODEL,
+            },
+        )
+
+    embedder = VoyageEmbedder(transport=httpx.MockTransport(handler))
+    try:
+        assert embedder.embed_query("hello") == [0.1] * 1024
+    finally:
+        embedder.close()
+
+    assert sleeps == [60.0]
+
+
+def test_voyage_embedder_zero_retries_fails_fast(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("VOYAGE_API_KEY", "test-key")
+    sleeps: list[float] = []
+    monkeypatch.setattr("app.embeddings.time.sleep", sleeps.append)
+    calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(429, headers={"Retry-After": "1"})
+
+    embedder = VoyageEmbedder(
+        transport=httpx.MockTransport(handler), max_rate_limit_retries=0
+    )
+    try:
+        with pytest.raises(RuntimeError, match="429"):
+            embedder.embed_query("hello")
+    finally:
+        embedder.close()
+
+    assert calls == 1
+    assert sleeps == []
+
+
 def test_voyage_embedder_empty_documents_make_no_request(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
