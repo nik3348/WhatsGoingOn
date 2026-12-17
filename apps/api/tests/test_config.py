@@ -77,6 +77,29 @@ def test_answer_model_blank_env_falls_back(
     assert Settings.from_env().answer_model == "deepseek-flash"
 
 
+def test_max_context_distance_defaults_to_half(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("MAX_CONTEXT_DISTANCE", raising=False)
+
+    assert Settings.from_env().max_context_distance == 0.5
+
+
+def test_max_context_distance_env_override(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("MAX_CONTEXT_DISTANCE", "0.35")
+
+    assert Settings.from_env().max_context_distance == 0.35
+
+
+@pytest.mark.parametrize("value", ["", "  ", "abc", "-0.1", "2.5", "nan"])
+def test_max_context_distance_invalid_falls_back(
+    monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    monkeypatch.setenv("MAX_CONTEXT_DISTANCE", value)
+
+    assert Settings.from_env().max_context_distance == 0.5
+
+
 def test_provider_dependencies_yield_fakes_when_enabled(
     fake_providers_env: None,
 ) -> None:

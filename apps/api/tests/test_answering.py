@@ -19,6 +19,7 @@ from app.answering import (
     AnswerProvider,
     AnswerResult,
     AnthropicAnswerModel,
+    Cutoff,
     DeepSeekAnswerModel,
     FakeAnswerModel,
     advertised_answer_providers,
@@ -764,6 +765,41 @@ class ExplodingAnswerModel(FakeAnswerModel):
         raise RuntimeError("provider exploded at https://internal.example")
 
 
+def test_ask_endpoint_passes_configured_max_context_distance(
+    api_client: tuple[TestClient, FakeEmbedder, FakeAnswerModel],
+    seeded: tuple[Show, FakeEmbedder],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, _, _ = api_client
+    show, _ = seeded
+    monkeypatch.setenv("MAX_CONTEXT_DISTANCE", "0.25")
+    config.get_settings.cache_clear()
+    captured: dict[str, object] = {}
+
+    def spy(*args: object, **kwargs: object) -> AnswerResult:
+        captured.update(kwargs)
+        return AnswerResult(
+            answer="ok",
+            insufficient_context=False,
+            citations=(),
+            cutoff=Cutoff(
+                show_slug=show.slug,
+                season=1,
+                episode=1,
+                timestamp_sec=NOW,
+            ),
+        )
+
+    monkeypatch.setattr("app.api.answer_question", spy)
+    try:
+        response = client.post("/ask", json=ask_payload(show))
+    finally:
+        config.get_settings.cache_clear()
+
+    assert response.status_code == 200
+    assert captured["max_distance"] == 0.25
+
+
 def test_ask_endpoint_provider_failure_returns_503(
     api_client: tuple[TestClient, FakeEmbedder, FakeAnswerModel],
     seeded: tuple[Show, FakeEmbedder],
@@ -832,6 +868,14 @@ def test_ask_endpoint_known_show_without_providers_returns_503(
 
 
 def _seed_usage(session: Session, kind: str, key: str, count: int) -> None:
+    # Idempotent against a dev DB that already has today's row (e.g. e2e).
+    session.execute(
+        delete(AskUsage).where(
+            AskUsage.identity_kind == kind,
+            AskUsage.identity_key == key,
+            AskUsage.day == utc_today(datetime.now(UTC)),
+        )
+    )
     session.add(
         AskUsage(
             identity_kind=kind,

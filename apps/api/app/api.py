@@ -285,6 +285,7 @@ def ask(
             question=request.question,
             embedder=embedder,
             model=model,
+            max_distance=settings.max_context_distance,
         )
     except ShowNotFoundError as exc:
         raise HTTPException(status_code=404, detail="show not found") from exc
