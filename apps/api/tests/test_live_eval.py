@@ -102,7 +102,7 @@ def test_dry_run_prints_default_threshold(
     finally:
         config.get_settings.cache_clear()
     out = capsys.readouterr().out
-    assert "Relevance threshold: 0.5" in out
+    assert "Relevance threshold: 0.55" in out
 
 
 def test_threshold_override_shows_in_dry_run_and_env_applies(

@@ -62,7 +62,7 @@ class Settings:
     answer_model: str = ANSWER_MODEL
     # Relevance threshold for grounding an answer (cosine distance; relevance
     # only, never the spoiler cutoff). Lower is stricter.
-    max_context_distance: float = 0.5
+    max_context_distance: float = 0.55
     # Daily ask allowances (0 disables that tier). GLOBAL_DAILY_ASKS=0 removes
     # the hard spend ceiling — local dev only, unsafe when public.
     guest_daily_asks: int = 5
@@ -92,7 +92,7 @@ class Settings:
             web_origin=os.getenv("WEB_ORIGIN", "http://localhost:3000"),
             fake_providers=os.getenv("FAKE_PROVIDERS", "") == "1",
             answer_model=os.getenv("ANSWER_MODEL", "").strip() or ANSWER_MODEL,
-            max_context_distance=_env_distance("MAX_CONTEXT_DISTANCE", 0.5),
+            max_context_distance=_env_distance("MAX_CONTEXT_DISTANCE", 0.55),
             guest_daily_asks=_env_int("GUEST_DAILY_ASKS", 5),
             user_daily_asks=_env_int("USER_DAILY_ASKS", 50),
             global_daily_asks=_env_int("GLOBAL_DAILY_ASKS", 2000),

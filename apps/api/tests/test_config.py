@@ -82,7 +82,7 @@ def test_max_context_distance_defaults_to_half(
 ) -> None:
     monkeypatch.delenv("MAX_CONTEXT_DISTANCE", raising=False)
 
-    assert Settings.from_env().max_context_distance == 0.5
+    assert Settings.from_env().max_context_distance == 0.55
 
 
 def test_max_context_distance_env_override(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -97,7 +97,7 @@ def test_max_context_distance_invalid_falls_back(
 ) -> None:
     monkeypatch.setenv("MAX_CONTEXT_DISTANCE", value)
 
-    assert Settings.from_env().max_context_distance == 0.5
+    assert Settings.from_env().max_context_distance == 0.55
 
 
 def test_provider_dependencies_yield_fakes_when_enabled(
