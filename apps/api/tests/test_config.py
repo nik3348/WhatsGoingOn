@@ -11,6 +11,15 @@ from app.config import Settings
 from app.embeddings import FakeEmbedder
 
 
+class _CloseableEmbedder(FakeEmbedder):
+    def __init__(self) -> None:
+        super().__init__()
+        self.closed = False
+
+    def close(self) -> None:
+        self.closed = True
+
+
 def test_settings_read_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("POSTGRES_DB", "cutoff_test")
     monkeypatch.setenv("WEB_ORIGIN", "http://example.test")
@@ -77,7 +86,7 @@ def test_answer_model_blank_env_falls_back(
     assert Settings.from_env().answer_model == "deepseek-flash"
 
 
-def test_max_context_distance_defaults_to_half(
+def test_max_context_distance_defaults_to_055(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.delenv("MAX_CONTEXT_DISTANCE", raising=False)
@@ -112,6 +121,28 @@ def test_provider_dependencies_yield_fakes_when_enabled(
     assert isinstance(model, FakeAnswerModel)
     assert model.answer == FAKE_ANSWER_TEXT
     assert model.complete(system="s", user="u") == FAKE_ANSWER_TEXT
+
+
+def test_api_embedder_disables_voyage_rate_limit_retries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("FAKE_PROVIDERS", raising=False)
+    captured: dict[str, object] = {}
+    dummy = _CloseableEmbedder()
+
+    def fake_voyage(**kwargs: object) -> _CloseableEmbedder:
+        captured.update(kwargs)
+        return dummy
+
+    monkeypatch.setattr("app.api.VoyageEmbedder", fake_voyage)
+    config.get_settings.cache_clear()
+    try:
+        assert list(get_embedder()) == [dummy]
+    finally:
+        config.get_settings.cache_clear()
+
+    assert captured == {"max_rate_limit_retries": 0}
+    assert dummy.closed
 
 
 def test_provider_dependencies_defer_missing_key_error_until_use(

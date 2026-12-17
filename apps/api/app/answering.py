@@ -21,7 +21,7 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.config import ANSWER_MODEL
+from app.config import ANSWER_MODEL, DEFAULT_MAX_CONTEXT_DISTANCE
 from app.embeddings import Embedder
 from app.models import Episode, Season, Show
 from app.retrieval import RetrievedChunk, retrieve_chunks
@@ -37,7 +37,7 @@ ANSWER_MAX_TOKENS: Final = 512
 # Cosine distance beyond which a chunk is too weak to ground an answer.
 # Lower is a closer match. Tune against the embedding model; this is a
 # coarse guard, not the spoiler cutoff.
-MAX_CONTEXT_DISTANCE: Final = 0.55
+MAX_CONTEXT_DISTANCE: Final = DEFAULT_MAX_CONTEXT_DISTANCE
 
 INSUFFICIENT_CONTEXT_ANSWER = (
     "I don't have enough information up to this point to answer that yet."

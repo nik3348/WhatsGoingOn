@@ -22,8 +22,10 @@ Live run (needs root ``.env`` keys + db up + migrations applied):
 manual UI use unless ``--cleanup`` is passed), then asks each case
 through ``answer_question`` with the real embedder and answer model,
 checking citations, prompt CONTEXT contents, and answer markers against
-the spoiler invariant. It also prints top retrieval distances per case
-to judge ``MAX_CONTEXT_DISTANCE`` against real vectors.
+the spoiler invariant. It also prints the active relevance threshold
+(override with ``--threshold``), top retrieval distances, and each case's
+target-chunk distance to judge ``MAX_CONTEXT_DISTANCE`` against real
+vectors.
 """
 
 from __future__ import annotations
