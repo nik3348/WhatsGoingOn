@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import time
 from types import TracebackType
 from typing import Any, Protocol, Self
 
@@ -23,6 +24,8 @@ VOYAGE_API_KEY_ENV = "VOYAGE_API_KEY"
 # Voyage accepts up to 1000 inputs per request; keep batches modest so a
 # long episode never becomes one huge request.
 _BATCH_SIZE = 128
+_RATE_LIMIT_RETRIES = 3
+_RATE_LIMIT_DEFAULT_WAIT = 60.0
 
 
 class Embedder(Protocol):
@@ -131,11 +134,23 @@ class VoyageEmbedder:
             "input_type": input_type,
             "output_dimension": self._dimensions,
         }
-        try:
-            response = self._client.post("/embeddings", json=payload)
-            response.raise_for_status()
-        except httpx.HTTPError as exc:
-            raise RuntimeError(f"Voyage embeddings request failed: {exc}") from exc
+        for attempt in range(_RATE_LIMIT_RETRIES + 1):
+            try:
+                response = self._client.post("/embeddings", json=payload)
+                if response.status_code == 429 and attempt < _RATE_LIMIT_RETRIES:
+                    wait = _RATE_LIMIT_DEFAULT_WAIT
+                    retry_after = response.headers.get("Retry-After", "").strip()
+                    if retry_after:
+                        try:
+                            wait = max(0.0, float(retry_after))
+                        except ValueError:
+                            pass
+                    time.sleep(wait)
+                    continue
+                response.raise_for_status()
+                break
+            except httpx.HTTPError as exc:
+                raise RuntimeError(f"Voyage embeddings request failed: {exc}") from exc
 
         try:
             body: Any = response.json()

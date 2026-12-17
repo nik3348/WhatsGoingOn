@@ -274,6 +274,97 @@ def test_voyage_embedder_rejects_non_numeric_embedding_values(
         embedder.close()
 
 
+def test_voyage_embedder_retries_429_using_retry_after(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("VOYAGE_API_KEY", "test-key")
+    sleeps: list[float] = []
+    monkeypatch.setattr("app.embeddings.time.sleep", sleeps.append)
+    calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return httpx.Response(429, headers={"Retry-After": "7"})
+        return httpx.Response(
+            200,
+            json={
+                "data": [
+                    {"object": "embedding", "index": 0, "embedding": [0.1] * 1024}
+                ],
+                "object": "list",
+                "model": EMBEDDING_MODEL,
+            },
+        )
+
+    embedder = VoyageEmbedder(transport=httpx.MockTransport(handler))
+    try:
+        assert embedder.embed_query("hello") == [0.1] * 1024
+    finally:
+        embedder.close()
+
+    assert calls == 2
+    assert sleeps == [7.0]
+
+
+def test_voyage_embedder_429_defaults_to_sixty_second_backoff(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("VOYAGE_API_KEY", "test-key")
+    sleeps: list[float] = []
+    monkeypatch.setattr("app.embeddings.time.sleep", sleeps.append)
+    calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return httpx.Response(429)
+        return httpx.Response(
+            200,
+            json={
+                "data": [
+                    {"object": "embedding", "index": 0, "embedding": [0.1] * 1024}
+                ],
+                "object": "list",
+                "model": EMBEDDING_MODEL,
+            },
+        )
+
+    embedder = VoyageEmbedder(transport=httpx.MockTransport(handler))
+    try:
+        embedder.embed_query("hello")
+    finally:
+        embedder.close()
+
+    assert sleeps == [60.0]
+
+
+def test_voyage_embedder_gives_up_after_three_429_retries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("VOYAGE_API_KEY", "test-key")
+    sleeps: list[float] = []
+    monkeypatch.setattr("app.embeddings.time.sleep", sleeps.append)
+    calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(429, headers={"Retry-After": "1"})
+
+    embedder = VoyageEmbedder(transport=httpx.MockTransport(handler))
+    try:
+        with pytest.raises(RuntimeError, match="429"):
+            embedder.embed_query("hello")
+    finally:
+        embedder.close()
+
+    assert calls == 4
+    assert sleeps == [1.0, 1.0, 1.0]
+
+
 def test_voyage_embedder_empty_documents_make_no_request(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
