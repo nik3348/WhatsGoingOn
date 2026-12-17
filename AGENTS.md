@@ -81,7 +81,8 @@ A chunk is retrievable only within the viewer's show AND iff:
   cutoff-filtered chunks; citations mirror those chunks.
 - `/ask` returns a fixed "not available yet" answer without calling the
   model when no allowed chunk is within `MAX_CONTEXT_DISTANCE`
-  (`app/answering.py`); the threshold is relevance-only, never the cutoff.
+  (env-tunable, default `0.55`, wired from `app/config.py`); the threshold
+  is relevance-only, never the cutoff.
 - Put both behind `Embedder`/`AnswerModel` interfaces with fakes for tests;
   no test may call a paid API.
 - `FAKE_PROVIDERS=1` (exact value, dev only — never production) swaps the

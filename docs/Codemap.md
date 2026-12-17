@@ -172,6 +172,8 @@ commands in `data/demo/README.md`).
 - ANN index + chunk-constant tuning: consciously deferred (measured
   2026-12-16: 13 chunks / 4 episodes / 2 shows in the dev DB). Exact
   scan after the cutoff filter stands until volume grows by orders of
-  magnitude or latency/recall hurts; tune chunk constants only against
-  `live_eval --run` results on real vectors (pending provider keys),
-  not the fake-embedder sweep. Revisit both then.
+  magnitude or latency/recall hurts. Live eval 2026-12-17 (Harbor Lights,
+  real Voyage + DeepSeek, `docs/evals/2026-12-17-live-eval.md`): threshold
+  default raised 0.5 → 0.55 (env `MAX_CONTEXT_DISTANCE`, relevance-only);
+  chunk constants unchanged; re-tune threshold against real show data in
+  production-readiness item 8.

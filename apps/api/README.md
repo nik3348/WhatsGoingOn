@@ -78,7 +78,10 @@ it is safe to re-ingest.
 `/ask` needs `VOYAGE_API_KEY` (query embedding) and at least one answer key:
 `DEEPSEEK_API_KEY` (default model `deepseek-flash`) and/or
 `ANTHROPIC_API_KEY` (`claude-haiku-5-5`); `ANSWER_MODEL` env overrides the
-default. Missing keys produce 503, never an ungrounded answer. Provider
+default. `MAX_CONTEXT_DISTANCE` env (default `0.55`, cosine distance 0..2,
+lower = stricter) sets the relevance-only grounding threshold; it never
+affects the spoiler cutoff. Missing keys produce 503, never an ungrounded
+answer. Provider
 failures during a question (outage, malformed response) also produce 503.
 
 ## Auth (Google sign-in)
