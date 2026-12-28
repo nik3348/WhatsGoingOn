@@ -14,7 +14,7 @@ of retro-ticking its checkboxes, which stay frozen as written.
 | Production readiness roadmap (items 1–8) | `specs/2026-12-17-production-readiness-design.md` | Item 1: `plans/2026-12-17-real-provider-validation.md` | Spec approved 2026-12-17; item 1 implemented 2026-12-17 (commits `19516a8`..`2456313`; live eval 10/10, threshold 0.55); items 2–8 planned as each starts |
 | Transcript context: answer from the whole allowed transcript | `specs/2026-12-28-transcript-context-design.md` | `plans/2026-12-28-transcript-context.md` | Implemented 2026-12-28, commits `e1c0f43`..`4e2ae02`; live eval 11/11. Removes item 1's threshold |
 | Viewer UI: place sentence, one-tap questions, cited lines | `specs/2026-12-28-viewer-ui-design.md` | `plans/2026-12-28-viewer-ui.md` | Implemented 2026-12-28, commits `c8a2d61`..`d698757` |
-| Fetch subtitles for any show | `specs/2026-12-28-fetch-subtitles-design.md` | `plans/2026-12-28-fetch-subtitles.md` | Built 2026-12-28 (Tasks 1–4); Task 5, the check against a real show, is open |
+| Fetch subtitles for any show | `specs/2026-12-28-fetch-subtitles-design.md` | `plans/2026-12-28-fetch-subtitles.md` | Implemented 2026-12-28, commit `ec3bea5`; checked against a real show (Severance S1E1–2) |
 
 Steps 0–5 (schema, ingestion, retrieval, `/ask`, web UI, demo eval)
 predate this index; their standing spec is `AGENTS.md` plus the test

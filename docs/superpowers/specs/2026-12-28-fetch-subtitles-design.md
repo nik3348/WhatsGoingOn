@@ -1,6 +1,7 @@
 # Fetch subtitles for any show
 
-**Status:** approved 2026-12-28 (approach and design agreed in conversation).
+**Status:** approved 2026-12-28 (approach and design agreed in conversation);
+implemented 2026-12-28, commit `ec3bea5`.
 
 ## Why
 
