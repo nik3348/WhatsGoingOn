@@ -3,11 +3,6 @@ export const API_URL: string =
 
 export const GOOGLE_LOGIN_URL = `${API_URL}/auth/google/login`
 
-export interface HealthResponse {
-  status: 'ok' | 'error'
-  db: string
-}
-
 /** Episode numbers only: episode titles can spoil later episodes. */
 export interface EpisodeSummary {
   number: number
@@ -44,6 +39,9 @@ export interface Citation {
   episode: number
   start_sec: number
   end_sec: number
+  text: string
+  /** How far into this episode the viewer has seen. */
+  episode_seen_sec: number
 }
 
 export interface Cutoff {
@@ -106,17 +104,6 @@ async function throwIfNotOk(response: Response): Promise<void> {
     const { detail, reason } = await errorInfo(response)
     throw new ApiError(response.status, detail, reason)
   }
-}
-
-/** GET /health on the API; throws when the API is not healthy. */
-export async function fetchHealth(
-  fetchImpl: typeof fetch = fetch,
-): Promise<HealthResponse> {
-  const response = await fetchImpl(`${API_URL}/health`)
-  if (!response.ok) {
-    throw new Error(`Health check failed (HTTP ${response.status})`)
-  }
-  return (await response.json()) as HealthResponse
 }
 
 /** GET /shows for the picker: show titles plus season/episode numbers only. */

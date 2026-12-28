@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { formatMmSs, parseMmSs } from './timestamp'
+import { formatMmSs, nudgeTime, parseMmSs, typedTime } from './timestamp'
 
 describe('parseMmSs', () => {
   it.each([
@@ -54,5 +54,35 @@ describe('formatMmSs', () => {
     for (const seconds of [0, 5, 65, 630, 3723]) {
       expect(parseMmSs(formatMmSs(seconds))).toBe(seconds)
     }
+  })
+})
+
+describe('typedTime', () => {
+  it.each([
+    ['', ''],
+    ['1', '1'],
+    ['10', '10'],
+    ['107', '1:07'],
+    ['1:075', '10:75'],
+    ['2410', '24:10'],
+    ['24:10', '24:10'],
+    ['1:02:30', '1:02:30'],
+    ['10230', '1:02:30'],
+    ['12ab', '12'],
+    ['12345678', '12:34:56'],
+  ])('turns %j into %j', (input, expected) => {
+    expect(typedTime(input)).toBe(expected)
+  })
+})
+
+describe('nudgeTime', () => {
+  it.each([
+    ['', 60, '01:00'],
+    ['1:07', 60, '02:07'],
+    ['0:30', -60, '00:00'],
+    ['59:30', 60, '1:00:30'],
+    ['10:75', 60, null],
+  ])('moves %j by %d to %j', (input, delta, expected) => {
+    expect(nudgeTime(input, delta)).toBe(expected)
   })
 })

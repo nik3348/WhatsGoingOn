@@ -5,7 +5,6 @@ import {
   API_URL,
   askQuestion,
   defaultModelId,
-  fetchHealth,
   fetchMe,
   fetchModels,
   fetchShows,
@@ -18,32 +17,6 @@ function jsonResponse(body: unknown, status: number): Response {
     headers: { 'Content-Type': 'application/json' },
   })
 }
-
-describe('fetchHealth', () => {
-  afterEach(() => {
-    vi.restoreAllMocks()
-  })
-
-  it('requests the health endpoint and returns the payload', async () => {
-    const fetchMock = vi.fn(async () =>
-      jsonResponse({ status: 'ok', db: 'ok' }, 200),
-    )
-
-    await expect(fetchHealth(fetchMock)).resolves.toEqual({
-      status: 'ok',
-      db: 'ok',
-    })
-    expect(fetchMock).toHaveBeenCalledWith(`${API_URL}/health`)
-  })
-
-  it('throws when the API reports unavailable', async () => {
-    const fetchMock = vi.fn(async () =>
-      jsonResponse({ status: 'error', db: 'unavailable' }, 503),
-    )
-
-    await expect(fetchHealth(fetchMock)).rejects.toThrow('HTTP 503')
-  })
-})
 
 const SHOWS = [
   {
