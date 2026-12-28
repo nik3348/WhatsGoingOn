@@ -9,17 +9,22 @@ season.
 
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+from typing import Any
 from uuid import uuid4
 
 import pytest
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from app.config import EMBEDDING_MODEL
 from app.db import SessionLocal, ping_db
-from app.embeddings import FakeEmbedder
+from app.embeddings import FAKE_EMBEDDING_MODEL, FakeEmbedder
 from app.models import Chunk, Episode, Season, Show
-from app.retrieval import RetrievedChunk, retrieve_chunks
+from app.retrieval import (
+    RetrievedChunk,
+    Transcript,
+    load_transcript,
+    retrieve_chunks,
+)
 
 NOW = 600.0
 
@@ -100,7 +105,7 @@ def add_chunk(
     end_sec: float,
     text: str,
     embedder: FakeEmbedder,
-    embedding_model: str = EMBEDDING_MODEL,
+    embedding_model: str = FAKE_EMBEDDING_MODEL,
     embedding: list[float] | None = None,
 ) -> Chunk:
     episode_row_id = episode_row(session, show, season, episode).id
@@ -505,3 +510,140 @@ def test_query_embedding_dimension_is_validated(
             query="hello",
             embedder=WrongDimensionEmbedder(),
         )
+
+
+def test_query_from_another_embedding_model_matches_nothing(
+    seeded: Seeded, db_session: Session
+) -> None:
+    class OtherModelEmbedder(FakeEmbedder):
+        model = "yet-another-model"
+
+    results = retrieve_chunks(
+        db_session,
+        show_id=seeded.show.id,
+        season=1,
+        episode=1,
+        timestamp_sec=NOW,
+        query="allowed-at-cutoff",
+        embedder=OtherModelEmbedder(),
+    )
+
+    assert results == []
+
+
+def test_exclude_ids_applies_before_limit(seeded: Seeded, db_session: Session) -> None:
+    query = "allowed-at-cutoff"
+    best = retrieve(db_session, seeded, query=query, limit=1)[0]
+    assert best.text == query
+
+    results = retrieve_chunks(
+        db_session,
+        show_id=seeded.show.id,
+        season=1,
+        episode=1,
+        timestamp_sec=NOW,
+        query=query,
+        embedder=seeded.embedder,
+        limit=1,
+        exclude_ids=[best.id],
+    )
+
+    assert len(results) == 1
+    assert results[0].id != best.id
+
+
+# --- transcript --------------------------------------------------------------
+
+
+def transcript(
+    session: Session,
+    show_id: int,
+    *,
+    season: int = 1,
+    episode: int = 1,
+    timestamp_sec: float = NOW,
+    max_chars: int = 100_000,
+) -> Transcript:
+    return load_transcript(
+        session,
+        show_id=show_id,
+        season=season,
+        episode=episode,
+        timestamp_sec=timestamp_sec,
+        max_chars=max_chars,
+    )
+
+
+def test_transcript_is_every_allowed_chunk_in_story_order(
+    seeded: Seeded, db_session: Session
+) -> None:
+    result = transcript(db_session, seeded.show.id)
+
+    assert result.complete
+    # CANARY-WRONG-MODEL is allowed by time and only mislabelled as a vector;
+    # the transcript uses text alone, so it belongs here.
+    assert [chunk.text for chunk in result.chunks] == [
+        "allowed-previous-season",
+        "allowed-previous-episode",
+        "allowed-earlier-this-episode",
+        "CANARY-WRONG-MODEL",
+        "allowed-at-cutoff",
+    ]
+
+
+def test_transcript_over_budget_keeps_the_current_scene(
+    seeded: Seeded, db_session: Session
+) -> None:
+    # Denied chunks are newer than the current scene: if they counted, they
+    # would use up the budget and the scene itself would be dropped.
+    result = transcript(db_session, seeded.show.id, max_chars=1)
+
+    assert [chunk.text for chunk in result.chunks] == ["allowed-at-cutoff"]
+    assert not result.complete
+
+
+@pytest.mark.parametrize(
+    ("season", "episode", "timestamp_sec", "expected"),
+    [
+        (0, 0, NOW, []),
+        (0, 1, 4.0, []),
+        (0, 1, 5.0, ["allowed-previous-season"]),
+        (1, 0, 0.0, ["allowed-previous-season"]),
+    ],
+)
+def test_transcript_position_boundaries(
+    seeded: Seeded,
+    db_session: Session,
+    season: int,
+    episode: int,
+    timestamp_sec: float,
+    expected: list[str],
+) -> None:
+    result = transcript(
+        db_session,
+        seeded.show.id,
+        season=season,
+        episode=episode,
+        timestamp_sec=timestamp_sec,
+    )
+
+    # Later chunks exist but must not make this look truncated.
+    assert result.complete
+    assert [chunk.text for chunk in result.chunks] == expected
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"season": -1},
+        {"episode": -1},
+        {"timestamp_sec": -1.0},
+        {"timestamp_sec": float("nan")},
+        {"max_chars": 0},
+    ],
+)
+def test_transcript_rejects_invalid_input(
+    seeded: Seeded, db_session: Session, overrides: dict[str, Any]
+) -> None:
+    with pytest.raises(ValueError):
+        transcript(db_session, seeded.show.id, **overrides)

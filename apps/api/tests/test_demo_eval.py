@@ -28,9 +28,8 @@ from app.answering import (
     FakeAnswerModel,
     answer_question,
 )
-from app.config import EMBEDDING_MODEL
 from app.db import SessionLocal, ping_db
-from app.embeddings import FakeEmbedder
+from app.embeddings import FAKE_EMBEDDING_MODEL, FakeEmbedder
 from app.ingestion import ingest_episode
 from app.main import app as fastapi_app
 from app.models import Chunk, Episode, Season, Show
@@ -186,7 +185,7 @@ def demo_show(db_session: Session) -> Iterator[DemoShow]:
                 end_sec=secret.end_sec,
                 text=secret.text,
                 embedding=embedder.embed_documents([secret.text])[0],
-                embedding_model=EMBEDDING_MODEL,
+                embedding_model=FAKE_EMBEDDING_MODEL,
             )
         )
         db_session.commit()

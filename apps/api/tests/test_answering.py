@@ -29,9 +29,9 @@ from app.answering import (
 )
 from app.api import _AnswerModelResolver, get_answer_models, get_embedder
 from app.auth import create_session
-from app.config import ANSWER_MODEL, EMBEDDING_MODEL
+from app.config import ANSWER_MODEL
 from app.db import SessionLocal, ping_db
-from app.embeddings import FakeEmbedder
+from app.embeddings import FAKE_EMBEDDING_MODEL, FakeEmbedder
 from app.main import app as fastapi_app
 from app.models import AskUsage, Chunk, Episode, Season, Show, User
 from app.retrieval import RetrievedChunk
@@ -115,7 +115,7 @@ def add_chunk(
         end_sec=end_sec,
         text=text,
         embedding=embedder.embed_documents([text])[0],
-        embedding_model=EMBEDDING_MODEL,
+        embedding_model=FAKE_EMBEDDING_MODEL,
     )
     session.add(chunk)
     session.flush()

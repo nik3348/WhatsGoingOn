@@ -23,7 +23,7 @@ from sqlalchemy.orm import Session
 
 from app.chunking import DEFAULT_CHUNKING_CONFIG, ChunkingConfig, chunk_cues
 from app.chunking import Chunk as ChunkDraft
-from app.config import EMBEDDING_DIMENSIONS, EMBEDDING_MODEL
+from app.config import EMBEDDING_DIMENSIONS
 from app.embeddings import Embedder
 from app.models import Chunk, Cue, Episode, Season, Show
 from app.subtitles import ParsedCue
@@ -148,6 +148,7 @@ def ingest_episode(
             _chunk_row(
                 chunk=chunk,
                 vector=vector,
+                embedding_model=embedder.model,
                 episode_id=episode_row.id,
                 show_id=show.id,
                 season=season,
@@ -189,6 +190,7 @@ def _chunk_row(
     *,
     chunk: ChunkDraft,
     vector: list[float],
+    embedding_model: str,
     episode_id: int,
     show_id: int,
     season: int,
@@ -203,5 +205,5 @@ def _chunk_row(
         end_sec=chunk.end_sec,
         text=chunk.text,
         embedding=vector,
-        embedding_model=EMBEDDING_MODEL,
+        embedding_model=embedding_model,
     )

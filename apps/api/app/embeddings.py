@@ -29,8 +29,17 @@ _RATE_LIMIT_RETRIES = 3
 _RATE_LIMIT_DEFAULT_WAIT = 60.0
 
 
+# Stored with fake vectors so they can never be ranked against real ones.
+FAKE_EMBEDDING_MODEL = "fake"
+
+
 class Embedder(Protocol):
     """Embedding interface used by ingestion and retrieval."""
+
+    @property
+    def model(self) -> str:
+        """Name stored with each vector; only equal names are compared."""
+        ...
 
     def embed_documents(self, texts: list[str]) -> list[list[float]]:
         """Embed chunk texts as documents, preserving input order."""
@@ -43,6 +52,8 @@ class Embedder(Protocol):
 
 class FakeEmbedder:
     """Deterministic, dependency-free 1024-dim embeddings for tests."""
+
+    model = FAKE_EMBEDDING_MODEL
 
     def __init__(self, dimensions: int = EMBEDDING_DIMENSIONS) -> None:
         if dimensions <= 0:
@@ -95,7 +106,7 @@ class VoyageEmbedder:
                 "(or repo-root .env) or use FakeEmbedder for offline runs"
             )
 
-        self._model = model
+        self.model = model
         self._dimensions = dimensions
         self._owns_client = client is None
         self._client = client or httpx.Client(
@@ -135,7 +146,7 @@ class VoyageEmbedder:
     def _request(self, texts: list[str], *, input_type: str) -> list[list[float]]:
         payload = {
             "input": texts,
-            "model": self._model,
+            "model": self.model,
             "input_type": input_type,
             "output_dimension": self._dimensions,
         }

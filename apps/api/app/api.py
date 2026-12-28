@@ -111,6 +111,8 @@ class _UnconfiguredEmbedder:
     first; ``ask`` maps the ``RuntimeError`` to 503.
     """
 
+    model = "unconfigured"
+
     def embed_documents(self, texts: list[str]) -> list[list[float]]:
         raise RuntimeError("embedding provider is not configured")
 

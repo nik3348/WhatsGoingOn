@@ -12,9 +12,9 @@ import pytest
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
-from app.config import EMBEDDING_DIMENSIONS, EMBEDDING_MODEL
+from app.config import EMBEDDING_DIMENSIONS
 from app.db import SessionLocal, ping_db
-from app.embeddings import FakeEmbedder
+from app.embeddings import FAKE_EMBEDDING_MODEL, FakeEmbedder
 from app.ingestion import IngestionResult, ingest_episode
 from app.models import Chunk, Cue, Episode, Season, Show
 from app.subtitles import ParsedCue, parse_file
@@ -154,7 +154,8 @@ def test_ingest_episode_stores_cues_and_chunk_metadata(
         rel=1e-6,
         abs=1e-6,
     )
-    assert first.embedding_model == EMBEDDING_MODEL
+    # Never the real model name: fake vectors must not match real queries.
+    assert first.embedding_model == FAKE_EMBEDDING_MODEL
 
     assert second.start_sec == 3600.0
     assert second.end_sec == 3602.125
