@@ -340,6 +340,9 @@ class Citation:
     episode: int
     start_sec: float
     end_sec: float
+    text: str
+    # How far into this episode the viewer has seen; scales the UI's strip.
+    episode_seen_sec: float
 
 
 @dataclass(frozen=True, slots=True)
@@ -511,12 +514,21 @@ def answer_question(
     answer, cited = extract_citations(model.complete(system=system, user=user), chunks)
     # The prompt fixes this sentence, so an exact match is the model refusing.
     refused = answer == INSUFFICIENT_CONTEXT_ANSWER
+    # shortcut: for shows over the budget, an older episode's end is only the
+    # last excerpt sent; query its real end if the strip needs to be exact.
+    seen_sec: dict[tuple[int, int], float] = {}
+    for chunk in chunks:
+        key = (chunk.season, chunk.episode)
+        seen_sec[key] = max(seen_sec.get(key, 0.0), chunk.end_sec)
+    seen_sec[(season, episode)] = timestamp_sec
     citations = tuple(
         Citation(
             season=chunk.season,
             episode=chunk.episode,
             start_sec=chunk.start_sec,
             end_sec=chunk.end_sec,
+            text=chunk.text,
+            episode_seen_sec=seen_sec[(chunk.season, chunk.episode)],
         )
         for chunk in (() if refused else cited)
     )

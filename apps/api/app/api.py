@@ -47,6 +47,8 @@ class CitationResponse(BaseModel):
     episode: int
     start_sec: float
     end_sec: float
+    text: str
+    episode_seen_sec: float
 
 
 class CutoffResponse(BaseModel):
@@ -309,6 +311,8 @@ def ask(
                 episode=citation.episode,
                 start_sec=citation.start_sec,
                 end_sec=citation.end_sec,
+                text=citation.text,
+                episode_seen_sec=citation.episode_seen_sec,
             )
             for citation in result.citations
         ],

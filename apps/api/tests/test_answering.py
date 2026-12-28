@@ -1207,7 +1207,14 @@ def test_ask_endpoint_returns_grounded_answer(
     assert body["answer"] == "Grounded answer."
     assert body["insufficient_context"] is False
     assert body["citations"] == [
-        {"season": 1, "episode": 1, "start_sec": 540.0, "end_sec": NOW}
+        {
+            "season": 1,
+            "episode": 1,
+            "start_sec": 540.0,
+            "end_sec": NOW,
+            "text": QUESTION,
+            "episode_seen_sec": NOW,
+        }
     ]
     assert body["cutoff"] == {
         "show_slug": show.slug,
@@ -1218,6 +1225,24 @@ def test_ask_endpoint_returns_grounded_answer(
     for canary in CANARIES:
         assert canary not in response.text
         assert canary not in model.calls[0][1]
+
+
+def test_citation_of_an_earlier_episode_is_scaled_to_that_episode(
+    seeded: tuple[Show, FakeEmbedder], db_session: Session
+) -> None:
+    show, embedder = seeded
+    _, result = ask_service(
+        db_session,
+        show,
+        embedder,
+        timestamp_sec=NOW + 0.5,
+        model=FakeAnswerModel(answer="Both [1, 2]."),
+    )
+
+    assert [(c.text, c.episode_seen_sec) for c in result.citations] == [
+        ("allowed-previous-episode", 5.0),
+        (QUESTION, NOW + 0.5),
+    ]
 
 
 def test_ask_endpoint_insufficient_context(
