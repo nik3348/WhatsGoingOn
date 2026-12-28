@@ -176,5 +176,6 @@ commands in `data/demo/README.md`).
   magnitude or latency/recall hurts. The 2026-12-17 threshold tuning
   (`docs/evals/2026-12-17-live-eval.md`) is obsolete: the threshold was
   removed on 2026-12-28.
-- Transcript answers have not been run against live providers yet; run
-  `live_eval --run`, then real show data in production-readiness item 8.
+- Transcript answers passed the live demo eval
+  (`docs/evals/2026-12-28-transcript-eval.md`) but not real show data yet;
+  see production-readiness item 8.

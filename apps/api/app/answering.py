@@ -64,7 +64,8 @@ Rules:
   and answer only from CONTEXT.
 - After each claim, put the number of the excerpt that supports it in square
   brackets, for example [12] or [12, 15].
-- Keep answers short and concrete."""
+- Keep answers short and concrete. Talk to the viewer about the show: say "so
+  far" or "it hasn't come up yet", never "the context" or "the excerpts"."""
 
 
 class AnswerModel(Protocol):
