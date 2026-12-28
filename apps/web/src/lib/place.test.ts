@@ -40,7 +40,10 @@ describe('remembered place', () => {
     ['nothing saved', null],
     ['corrupt JSON', '{oops'],
     ['not an object', '7'],
-    ['an unknown show', '{"showSlug":"x","season":1,"episode":1,"time":"9:00"}'],
+    [
+      'an unknown show',
+      '{"showSlug":"x","season":1,"episode":1,"time":"9:00"}',
+    ],
     [
       'an unknown episode',
       '{"showSlug":"harbor","season":2,"episode":2,"time":"9:00"}',

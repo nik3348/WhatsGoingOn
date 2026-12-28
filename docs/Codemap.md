@@ -57,18 +57,19 @@ Steps 0a–5 done and verified on 2026-12-14: API serves `/health`, `/shows`, an
     live-eval case-data validation (DB tests skip when Postgres is
     unreachable); fixtures under `tests/fixtures/`
 - `apps/web/` — TanStack Start (React, Vite), package name `web`
-  - `src/routes/__root.tsx`; `src/routes/index.tsx` — Q&A home: API
-    status, cascading show/season/episode selects (auto-selects first),
-    answer-model select (from `GET /models`, server default preselected),
-    mm:ss timestamp, question, answer panel (server cutoff + citations +
-    answering model)
-  - `src/lib/api.ts` (`fetchHealth`/`fetchShows`/`fetchModels`/`askQuestion`,
-    `ApiError`, `VITE_API_URL`), `src/lib/api.test.ts`
-  - `src/lib/timestamp.ts` (`parseMmSs`/`formatMmSs`, mirroring the
-    server's flooring `format_timestamp`), `timestamp.test.ts`
-  - `playwright.config.ts` + `e2e/smoke.spec.ts` (grounded,
-    insufficient-context, invalid-timestamp) + `e2e/global-setup.ts`
-    (seeds `e2e/fixtures/demo.srt` via `app.ingest --fake-embedder`)
+  - `src/routes/index.tsx` — page state: place sentence (show/season/
+    episode selects + time), minute buttons, one-tap questions, form, newest
+    answer, earlier questions (until reload), Settings with the model picker
+  - `src/components/AnswerCard.tsx` — answer text, one strip per cited
+    episode, cited lines
+  - `src/lib/api.ts` (`fetchShows`/`fetchModels`/`askQuestion`/`fetchMe`,
+    `ApiError`, `VITE_API_URL`); `timestamp.ts` (`parseMmSs`/`formatMmSs`
+    mirroring the server, `typedTime`, `nudgeTime`); `place.ts` (place in
+    localStorage); `sources.ts` (`groupSources`); `answer-text.ts`
+    (`parseAnswer`); each with tests
+  - `src/styles.css` — dark-only tokens; Atkinson Hyperlegible, self-hosted
+  - `playwright.config.ts` (`WEB_PORT`, default 3000) + `e2e/smoke.spec.ts` +
+    `e2e/global-setup.ts` (seeds `e2e/fixtures/demo.srt` as S1E1 and S1E2)
   - `src/routeTree.gen.ts` — generated on dev/build, committed
   - `vitest.config.ts`, ESLint/Prettier configs
   - Dev server http://localhost:3000

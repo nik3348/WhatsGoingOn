@@ -3,53 +3,45 @@ import type { Page } from '@playwright/test'
 
 const QUESTION = 'Who is standing at the door?'
 
-/** Open the page and wait until hydration + /shows have settled. */
+/** Open the page, wait for the shows, and pick the seeded one. */
 async function openReady(page: Page) {
   await page.goto('/')
-  await expect(page.getByTestId('api-status')).toContainText('API online')
-  // Wait for the picker to populate (auto-selects the first show), then
-  // pick the seeded show explicitly so the test does not depend on
-  // other shows present in the dev database.
-  await expect(page.getByTestId('show-select')).not.toHaveValue('')
+  await expect(page.getByTestId('show-select')).toBeVisible()
   await page.getByTestId('show-select').selectOption('e2e-demo')
-  await expect(page.getByTestId('show-select')).toHaveValue('e2e-demo')
 }
 
-test('grounded ask shows the fake answer, cutoff, and citation', async ({
+test('an answer shows its place and the lines it came from', async ({
   page,
 }) => {
   await openReady(page)
-
-  await expect(page.getByTestId('show-select')).toContainText('E2E Demo Show')
   await expect(page.getByTestId('season-select')).toHaveValue('1')
   await expect(page.getByTestId('episode-select')).toHaveValue('1')
-  await expect(page.getByTestId('model-select')).toHaveValue('fake')
 
-  await page.getByTestId('timestamp-input').fill('10:00')
+  // Digits only, as on a phone number pad.
+  await page.getByTestId('timestamp-input').pressSequentially('1000')
+  await expect(page.getByTestId('timestamp-input')).toHaveValue('10:00')
   await page.getByTestId('question-input').fill(QUESTION)
   await page.getByTestId('ask-submit').click()
 
-  const panel = page.getByTestId('answer-panel')
-  await expect(panel).toBeVisible()
   await expect(page.getByTestId('answer-text')).toContainText('Fake answer')
-  await expect(page.getByTestId('answer-model')).toContainText('Fake (dev)')
-  await expect(page.getByTestId('cutoff-line')).toContainText('E2E Demo Show')
-  await expect(page.getByTestId('cutoff-line')).toContainText('S1E1')
-  await expect(page.getByTestId('cutoff-line')).toContainText('10:00')
-  await expect(page.getByTestId('citations')).toContainText('S1E1')
-  await expect(page.getByTestId('citations')).toContainText('09:00–10:00')
+  const place = page.getByTestId('cutoff-line')
+  await expect(place).toContainText('10:00 in E2E Demo Show')
+  await expect(place).toContainText('season 1, episode 1')
+  const citations = page.getByTestId('citations')
+  await expect(citations).toContainText('09:00 to 10:00')
+  await expect(citations).toContainText(QUESTION)
+  await expect(citations).toContainText('Not seen yet')
+  await expect(page.getByTestId('question-input')).toHaveValue('')
 })
 
-test('ask before the chunk ends is not available yet, without citations', async ({
+test('asking before the line is spoken gives no answer and no lines', async ({
   page,
 }) => {
   await openReady(page)
-
   await page.getByTestId('timestamp-input').fill('05:00')
   await page.getByTestId('question-input').fill(QUESTION)
-  await page.getByTestId('ask-submit').click()
+  await page.getByTestId('question-input').press('Enter')
 
-  await expect(page.getByTestId('answer-panel')).toBeVisible()
   await expect(page.getByTestId('answer-text')).toContainText(
     "don't have enough information up to this point",
   )
@@ -57,14 +49,49 @@ test('ask before the chunk ends is not available yet, without citations', async 
   await expect(page.getByTestId('citations')).toHaveCount(0)
 })
 
-test('invalid timestamp shows an inline error and disables submit', async ({
-  page,
-}) => {
+test('an impossible time is explained and blocks asking', async ({ page }) => {
   await openReady(page)
-
   await page.getByTestId('timestamp-input').fill('10:75')
   await page.getByTestId('question-input').fill(QUESTION)
 
   await expect(page.getByTestId('timestamp-error')).toBeVisible()
   await expect(page.getByTestId('ask-submit')).toBeDisabled()
+})
+
+test('the place is remembered, but the time never follows to another episode', async ({
+  page,
+}) => {
+  await openReady(page)
+  await page.getByTestId('episode-select').selectOption('2')
+  await page.getByTestId('timestamp-input').fill('09:30')
+  await page.getByRole('button', { name: '+1 min' }).click()
+  await expect(page.getByTestId('timestamp-input')).toHaveValue('10:30')
+
+  await page.reload()
+  await expect(page.getByTestId('show-select')).toHaveValue('e2e-demo')
+  await expect(page.getByTestId('episode-select')).toHaveValue('2')
+  await expect(page.getByTestId('timestamp-input')).toHaveValue('10:30')
+
+  await page.getByTestId('episode-select').selectOption('1')
+  await expect(page.getByTestId('timestamp-input')).toHaveValue('')
+})
+
+test('one-tap questions ask at once and earlier ones stay', async ({
+  page,
+}) => {
+  await openReady(page)
+  const starter = page.getByRole('button', { name: 'What is going on here?' })
+  await expect(starter).toBeDisabled()
+  await page.getByTestId('timestamp-input').fill('10:00')
+  await starter.click()
+  await expect(page.getByTestId('answer-panel')).toContainText(
+    'What is going on here?',
+  )
+
+  await page.getByTestId('question-input').fill(QUESTION)
+  await page.getByTestId('ask-submit').click()
+  await expect(page.getByTestId('answer-panel')).toContainText(QUESTION)
+  await expect(page.getByTestId('earlier-question')).toContainText(
+    'What is going on here?',
+  )
 })

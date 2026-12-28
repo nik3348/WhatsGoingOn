@@ -64,6 +64,8 @@ Rules:
   and answer only from CONTEXT.
 - After each claim, put the number of the excerpt that supports it in square
   brackets, for example [12] or [12, 15].
+- Use short paragraphs. For several people or events you may use a list with
+  "- " at the start of each line, and **bold** for names. No other formatting.
 - Keep answers short and concrete. Talk to the viewer about the show: say "so
   far" or "it hasn't come up yet", never "the context" or "the excerpts"."""
 

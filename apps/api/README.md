@@ -65,7 +65,8 @@ it is safe to re-ingest.
   `timestamp_sec`; only chunks ending at or before it are used. The model
   gets that whole transcript, or for long shows the most recent part plus
   the closest older chunks. The response echoes the cutoff and lists the
-  chunk ranges the model cited (`citations`). If nothing has aired yet it
+  chunks the model cited (`citations`: range, `text`, and
+  `episode_seen_sec`, how far into that episode the viewer has seen). If nothing has aired yet it
   returns `insufficient_context: true` with a fixed "not available yet"
   answer and makes no model call. Daily allowances are enforced before any
   provider call; over-limit asks return 429 with a machine-readable

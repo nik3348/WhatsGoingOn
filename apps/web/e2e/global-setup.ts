@@ -3,9 +3,9 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 /**
- * Seed the demo episode through the real ingest CLI with the fake embedder.
+ * Seed two demo episodes through the real ingest CLI with the fake embedder.
  *
- * The fake answer cites excerpt [1], which is the fixture's only cue.
+ * The fake answer cites excerpt [1], which is the first episode's only cue.
  */
 export default function globalSetup(): void {
   const e2eDir = path.dirname(fileURLToPath(import.meta.url))
@@ -13,26 +13,26 @@ export default function globalSetup(): void {
   const apiRoot = path.resolve(webRoot, '..', 'api')
   const fixture = path.join(e2eDir, 'fixtures', 'demo.srt')
 
-  execFileSync(
-    'uv',
-    [
-      'run',
-      'python',
-      '-m',
-      'app.ingest',
-      fixture,
-      '--show-slug',
-      'e2e-demo',
-      '--show-title',
-      'E2E Demo Show',
-      '--season',
-      '1',
-      '--episode',
-      '1',
-      '--episode-title',
-      'Demo Episode',
-      '--fake-embedder',
-    ],
-    { cwd: apiRoot, stdio: 'inherit' },
-  )
+  for (const episode of ['1', '2']) {
+    execFileSync(
+      'uv',
+      [
+        'run',
+        'python',
+        '-m',
+        'app.ingest',
+        fixture,
+        '--show-slug',
+        'e2e-demo',
+        '--show-title',
+        'E2E Demo Show',
+        '--season',
+        '1',
+        '--episode',
+        episode,
+        '--fake-embedder',
+      ],
+      { cwd: apiRoot, stdio: 'inherit' },
+    )
+  }
 }

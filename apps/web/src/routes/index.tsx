@@ -1,9 +1,9 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
+import { AnswerBody } from '../components/AnswerCard'
 import type {
   AskResponse,
-  HealthResponse,
   MeResponse,
   ModelSummary,
   ShowSummary,
@@ -13,42 +13,39 @@ import {
   GOOGLE_LOGIN_URL,
   askQuestion,
   defaultModelId,
-  fetchHealth,
   fetchMe,
   fetchModels,
   fetchShows,
   logout,
 } from '../lib/api'
-import { formatMmSs, parseMmSs } from '../lib/timestamp'
+import type { Place } from '../lib/place'
+import { restorePlace, savePlace } from '../lib/place'
+import { formatMmSs, nudgeTime, parseMmSs, typedTime } from '../lib/timestamp'
 
 export const Route = createFileRoute('/')({ component: Home })
-
-type HealthState =
-  | { status: 'loading' }
-  | { status: 'ok'; data: HealthResponse }
-  | { status: 'error'; message: string }
 
 type ShowsState =
   | { status: 'loading' }
   | { status: 'ok'; data: Array<ShowSummary> }
-  | { status: 'error'; message: string }
+  | { status: 'error' }
 
-type ModelsState =
-  | { status: 'loading' }
-  | { status: 'ok'; data: Array<ModelSummary> }
-  | { status: 'error'; message: string }
+interface Entry {
+  id: number
+  question: string
+  response: AskResponse
+}
 
 const MAX_QUESTION_LENGTH = 500
-
-function firstSelection(shows: Array<ShowSummary>) {
-  const show = shows.at(0)
-  const season = show?.seasons.at(0)
-  return {
-    showSlug: show?.slug ?? null,
-    season: season?.number ?? null,
-    episode: season?.episodes.at(0)?.number ?? null,
-  }
-}
+const NUDGES = [
+  { label: '\u22121 min', deltaSec: -60 },
+  { label: '+1 min', deltaSec: 60 },
+  { label: '+5 min', deltaSec: 300 },
+]
+const STARTERS = [
+  'What is going on here?',
+  'Who are these people?',
+  'Catch me up on the story so far',
+]
 
 function errorMessage(error: unknown): string {
   if (error instanceof ApiError) {
@@ -73,67 +70,44 @@ function errorMessage(error: unknown): string {
       return 'That show or episode is no longer available. The list has been refreshed — please pick again.'
     }
     if (error.status === 422) {
-      return 'The API rejected those inputs — check the timestamp and question, then try again.'
+      return 'That question could not be sent. Check the time and the question, then try again.'
     }
     return `Something went wrong (HTTP ${error.status}). Please try again.`
   }
-  return 'Could not reach the API. Is it running?'
+  return 'Could not reach the answering service. Check your connection, then try again.'
 }
 
 function Home() {
-  const [health, setHealth] = useState<HealthState>({ status: 'loading' })
   const [showsState, setShowsState] = useState<ShowsState>({
     status: 'loading',
   })
-  const [modelsState, setModelsState] = useState<ModelsState>({
-    status: 'loading',
-  })
+  const [models, setModels] = useState<Array<ModelSummary>>([])
   const [modelId, setModelId] = useState<string | null>(null)
-  const [showSlug, setShowSlug] = useState<string | null>(null)
-  const [season, setSeason] = useState<number | null>(null)
-  const [episode, setEpisode] = useState<number | null>(null)
-  const [timestamp, setTimestamp] = useState('')
+  const [place, setPlace] = useState<Place | null>(null)
+  const [timeLeft, setTimeLeft] = useState(false)
   const [question, setQuestion] = useState('')
-  const [pending, setPending] = useState(false)
-  const [result, setResult] = useState<AskResponse | null>(null)
+  const [pending, setPending] = useState<string | null>(null)
+  // Newest first; kept until reload.
+  const [entries, setEntries] = useState<Array<Entry>>([])
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [me, setMe] = useState<MeResponse | null>(null)
   const [authError, setAuthError] = useState(false)
   const [limitReason, setLimitReason] = useState<string | null>(null)
-  const requestId = useRef(0)
+  const answerRef = useRef<HTMLElement>(null)
 
   const loadShows = useCallback(async () => {
     setShowsState({ status: 'loading' })
     try {
-      const shows = await fetchShows()
-      setShowsState({ status: 'ok', data: shows })
-      const first = firstSelection(shows)
-      setShowSlug(first.showSlug)
-      setSeason(first.season)
-      setEpisode(first.episode)
-    } catch (error: unknown) {
-      setShowsState({
-        status: 'error',
-        message: error instanceof Error ? error.message : String(error),
-      })
+      const data = await fetchShows()
+      setPlace(restorePlace(data))
+      setShowsState({ status: 'ok', data })
+    } catch {
+      setShowsState({ status: 'error' })
     }
   }, [])
 
   useEffect(() => {
     let active = true
-
-    fetchHealth()
-      .then((data) => {
-        if (active) setHealth({ status: 'ok', data })
-      })
-      .catch((error: unknown) => {
-        if (active) {
-          setHealth({
-            status: 'error',
-            message: error instanceof Error ? error.message : String(error),
-          })
-        }
-      })
 
     fetchMe()
       .then((data) => {
@@ -146,17 +120,11 @@ function Home() {
     fetchModels()
       .then((data) => {
         if (!active) return
-        setModelsState({ status: 'ok', data })
+        setModels(data)
         setModelId(defaultModelId(data))
       })
-      .catch((error: unknown) => {
-        // Picker stays disabled; asks go out model-less (server default).
-        if (active) {
-          setModelsState({
-            status: 'error',
-            message: error instanceof Error ? error.message : String(error),
-          })
-        }
+      .catch(() => {
+        // No picker; asks go out model-less (server default).
       })
 
     if (
@@ -173,89 +141,83 @@ function Home() {
     }
   }, [loadShows])
 
+  useEffect(() => {
+    if (place) savePlace(place)
+  }, [place])
+
+  useEffect(() => {
+    if (pending !== null) answerRef.current?.scrollIntoView({ block: 'start' })
+  }, [pending])
+
   const shows = showsState.status === 'ok' ? showsState.data : []
-  const selectedShow =
-    shows.find((show) => show.slug === showSlug) ?? shows.at(0) ?? null
-  const selectedSeason =
-    selectedShow?.seasons.find((item) => item.number === season) ??
-    selectedShow?.seasons.at(0) ??
-    null
-  const episodeExists =
-    episode !== null &&
-    (selectedSeason?.episodes.some((item) => item.number === episode) ?? false)
-  const selectedEpisodeNumber = episodeExists
-    ? episode
-    : (selectedSeason?.episodes.at(0)?.number ?? null)
+  const selectedShow = shows.find((show) => show.slug === place?.showSlug)
+  const selectedSeason = selectedShow?.seasons.find(
+    (season) => season.number === place?.season,
+  )
 
-  const timestampSec = parseMmSs(timestamp)
-  const timestampError =
-    timestamp.trim() !== '' && timestampSec === null
-      ? 'Enter a timestamp as mm:ss (for example 10:30).'
+  const time = place?.time ?? ''
+  const timeSec = parseMmSs(time)
+  // While "10" is still being typed it is unfinished, not wrong.
+  const timeError =
+    time !== '' && timeSec === null && (time.includes(':') || timeLeft)
+      ? 'Enter the time as minutes and seconds, for example 10:30.'
       : null
-  const questionTooLong = question.length > MAX_QUESTION_LENGTH
-  const canSubmit =
-    showsState.status === 'ok' &&
-    selectedShow !== null &&
-    selectedSeason !== null &&
-    selectedEpisodeNumber !== null &&
-    timestampSec !== null &&
-    question.trim().length > 0 &&
-    !questionTooLong &&
-    !pending
+  const ready = place !== null && timeSec !== null && pending === null
 
-  function handleShowChange(slug: string) {
-    const show = shows.find((item) => item.slug === slug)
-    const firstSeason = show?.seasons.at(0) ?? null
-    setShowSlug(slug)
-    setSeason(firstSeason?.number ?? null)
-    setEpisode(firstSeason?.episodes.at(0)?.number ?? null)
+  /** Move to another episode. Keeping the time could reveal that episode. */
+  function goTo(show: ShowSummary, seasonNumber?: number, episode?: number) {
+    const season =
+      show.seasons.find((item) => item.number === seasonNumber) ??
+      show.seasons.at(0)
+    const episodeNumber = episode ?? season?.episodes.at(0)?.number
+    if (!season || episodeNumber === undefined) return
+    setPlace({
+      showSlug: show.slug,
+      season: season.number,
+      episode: episodeNumber,
+      time: '',
+    })
   }
 
-  function handleSeasonChange(number: number) {
-    const nextSeason = selectedShow?.seasons.find(
-      (item) => item.number === number,
-    )
-    setSeason(number)
-    setEpisode(nextSeason?.episodes.at(0)?.number ?? null)
+  function setTime(value: string) {
+    setPlace((prev) => prev && { ...prev, time: value })
   }
 
-  async function handleSubmit(event: React.FormEvent) {
-    event.preventDefault()
-    // `canSubmit` is an aliased condition, so TS narrows the selections
-    // and timestamp to non-null past this guard.
-    if (!canSubmit) {
-      return
-    }
+  async function ask(text: string) {
+    const asked = text.trim()
+    if (!ready || asked === '') return
 
-    const id = ++requestId.current
-    setPending(true)
+    setPending(asked)
     setSubmitError(null)
     setLimitReason(null)
-    setResult(null)
     try {
-      const answer = await askQuestion({
-        show_slug: selectedShow.slug,
-        season: selectedSeason.number,
-        episode: selectedEpisodeNumber,
-        timestamp_sec: timestampSec,
-        question: question.trim(),
+      const response = await askQuestion({
+        show_slug: place.showSlug,
+        season: place.season,
+        episode: place.episode,
+        timestamp_sec: timeSec,
+        question: asked,
         ...(modelId ? { model: modelId } : {}),
       })
-      if (requestId.current === id) setResult(answer)
+      setEntries((prev) => [
+        { id: prev.length, question: asked, response },
+        ...prev,
+      ])
+      setQuestion('')
     } catch (error: unknown) {
-      if (requestId.current !== id) return
       const reason = error instanceof ApiError ? error.reason : null
+      setQuestion(asked)
       setLimitReason(reason)
       setSubmitError(
         reason === 'guest_limit' && !me?.sign_in_available
-          ? "Today's free questions are used up — please come back tomorrow."
+          ? "Today's free questions are used up. Please come back tomorrow."
           : errorMessage(error),
       )
       if (error instanceof ApiError && error.status === 404) {
         void loadShows()
       }
     } finally {
-      if (requestId.current === id) setPending(false)
+      setPending(null)
     }
   }
 
@@ -274,238 +236,299 @@ function Home() {
     }
   }
 
-  const cutoffShowTitle = result
-    ? (shows.find((show) => show.slug === result.cutoff.show_slug)?.title ??
-      result.cutoff.show_slug)
-    : null
+  const latest = pending === null ? entries.at(0) : undefined
+  const earlier = pending === null ? entries.slice(1) : entries
+  const started = pending !== null || entries.length > 0
 
   return (
     <main>
-      <h1>What Is Going On</h1>
-      <p>Spoiler-free answers about the episode you are watching.</p>
-
-      <section aria-label="API status">
-        {health.status === 'loading' && <p>Checking the API…</p>}
-        {health.status === 'ok' && (
-          <p data-testid="api-status">API online — database {health.data.db}</p>
-        )}
-        {health.status === 'error' && (
-          <p data-testid="api-status">API unavailable: {health.message}</p>
-        )}
-      </section>
+      <header>
+        <h1>What Is Going On</h1>
+        {me?.signed_in ? (
+          <p data-testid="signed-in-as">
+            {me.display_name ?? me.email}{' '}
+            <button
+              type="button"
+              className="link"
+              data-testid="sign-out-button"
+              onClick={() => void handleSignOut()}
+            >
+              Sign out
+            </button>
+          </p>
+        ) : me?.sign_in_available ? (
+          <a data-testid="sign-in-link" href={GOOGLE_LOGIN_URL}>
+            Sign in with Google
+          </a>
+        ) : null}
+      </header>
 
       {authError && (
         <p data-testid="auth-error" role="alert" className="error-text">
-          Sign-in failed — please try again.
+          Sign-in failed. Please try again.
         </p>
       )}
-      {me?.signed_in ? (
-        <p data-testid="signed-in-as">
-          Signed in as {me.display_name ?? me.email}{' '}
+
+      {showsState.status === 'loading' && (
+        <p data-testid="shows-loading">Loading shows…</p>
+      )}
+      {showsState.status === 'error' && (
+        <div data-testid="shows-error" role="alert">
+          <p className="error-text">
+            Could not load the shows. Check your connection, then try again.
+          </p>
           <button
             type="button"
-            data-testid="sign-out-button"
-            onClick={() => void handleSignOut()}
+            className="quiet"
+            onClick={() => void loadShows()}
           >
-            Sign out
+            Try again
           </button>
-        </p>
-      ) : me?.sign_in_available ? (
-        <a data-testid="sign-in-link" href={GOOGLE_LOGIN_URL}>
-          Sign in with Google
-        </a>
-      ) : null}
+        </div>
+      )}
+      {showsState.status === 'ok' && place === null && (
+        <p data-testid="shows-empty">No shows have been added yet.</p>
+      )}
 
-      <section>
-        <h2>Ask about this scene</h2>
-
-        {showsState.status === 'loading' && (
-          <p data-testid="shows-loading">Loading shows…</p>
-        )}
-        {showsState.status === 'error' && (
-          <div>
-            <p data-testid="shows-error" role="alert">
-              Could not load shows: {showsState.message}
+      {place && selectedShow && selectedSeason && (
+        <>
+          <section
+            aria-label="Where you are"
+            className={started ? 'place place-compact' : 'place'}
+          >
+            <p className="sentence">
+              I’m watching{' '}
+              <select
+                aria-label="Show"
+                data-testid="show-select"
+                value={place.showSlug}
+                onChange={(event) => {
+                  const show = shows.find(
+                    (item) => item.slug === event.target.value,
+                  )
+                  if (show) goTo(show)
+                }}
+              >
+                {shows.map((show) => (
+                  <option key={show.slug} value={show.slug}>
+                    {show.title}
+                  </option>
+                ))}
+              </select>
+              , season{' '}
+              <select
+                aria-label="Season"
+                data-testid="season-select"
+                value={place.season}
+                onChange={(event) =>
+                  goTo(selectedShow, Number(event.target.value))
+                }
+              >
+                {selectedShow.seasons.map((item) => (
+                  <option key={item.number} value={item.number}>
+                    {item.number}
+                  </option>
+                ))}
+              </select>
+              , episode{' '}
+              <select
+                aria-label="Episode"
+                data-testid="episode-select"
+                value={place.episode}
+                onChange={(event) =>
+                  goTo(selectedShow, place.season, Number(event.target.value))
+                }
+              >
+                {selectedSeason.episodes.map((item) => (
+                  <option key={item.number} value={item.number}>
+                    {item.number}
+                  </option>
+                ))}
+              </select>
+              , at{' '}
+              <input
+                aria-label="Time in the episode"
+                data-testid="timestamp-input"
+                type="text"
+                inputMode="numeric"
+                autoComplete="off"
+                placeholder="mm:ss"
+                value={time}
+                onChange={(event) => {
+                  setTimeLeft(false)
+                  setTime(typedTime(event.target.value))
+                }}
+                onBlur={() => setTimeLeft(true)}
+                aria-invalid={timeError !== null}
+                aria-describedby={timeError ? 'time-error' : undefined}
+              />
             </p>
-            <button type="button" onClick={() => void loadShows()}>
-              Retry
+            <div className="nudges">
+              {NUDGES.map(({ label, deltaSec }) => {
+                const moved = nudgeTime(time, deltaSec)
+                return (
+                  <button
+                    key={label}
+                    type="button"
+                    className="quiet"
+                    disabled={moved === null}
+                    onClick={() => moved !== null && setTime(moved)}
+                  >
+                    {label}
+                  </button>
+                )
+              })}
+            </div>
+            {timeError && (
+              <p
+                id="time-error"
+                data-testid="timestamp-error"
+                className="error-text"
+              >
+                {timeError}
+              </p>
+            )}
+          </section>
+
+          <section
+            ref={answerRef}
+            aria-label="Answer"
+            aria-live="polite"
+            className="answer"
+          >
+            {pending !== null && (
+              <>
+                <h2>{pending}</h2>
+                <p className="waiting">Going over what you’ve seen so far…</p>
+              </>
+            )}
+            {latest && (
+              <div key={latest.id} data-testid="answer-panel">
+                <h2>{latest.question}</h2>
+                <AnswerBody response={latest.response} />
+                <p className="note" data-testid="cutoff-line">
+                  {askedAt(latest.response, shows)}
+                </p>
+              </div>
+            )}
+          </section>
+
+          <form
+            onSubmit={(event) => {
+              event.preventDefault()
+              void ask(question)
+            }}
+          >
+            <textarea
+              aria-label="Your question"
+              data-testid="question-input"
+              rows={started ? 2 : 3}
+              maxLength={MAX_QUESTION_LENGTH}
+              value={question}
+              enterKeyHint="send"
+              onChange={(event) => setQuestion(event.target.value)}
+              onKeyDown={(event) => {
+                if (
+                  event.key === 'Enter' &&
+                  !event.shiftKey &&
+                  !event.nativeEvent.isComposing
+                ) {
+                  event.preventDefault()
+                  void ask(question)
+                }
+              }}
+              placeholder={
+                timeSec === null
+                  ? 'Set the time above, then ask'
+                  : `Ask about anything up to ${formatMmSs(timeSec)}`
+              }
+            />
+            <button
+              type="submit"
+              className="primary"
+              data-testid="ask-submit"
+              disabled={!ready || question.trim() === ''}
+            >
+              {pending === null ? 'Ask' : 'Asking…'}
             </button>
-          </div>
-        )}
-        {showsState.status === 'ok' && shows.length === 0 && (
-          <p data-testid="shows-empty">No shows have been ingested yet.</p>
-        )}
+          </form>
 
-        <form onSubmit={handleSubmit} noValidate>
-          <div className="field">
-            <label htmlFor="show-select">Show</label>
-            <select
-              id="show-select"
-              data-testid="show-select"
-              value={selectedShow?.slug ?? ''}
-              onChange={(event) => handleShowChange(event.target.value)}
-              disabled={showsState.status !== 'ok' || shows.length === 0}
-            >
-              {shows.map((show) => (
-                <option key={show.slug} value={show.slug}>
-                  {show.title}
-                </option>
+          {submitError !== null && (
+            <p data-testid="form-error" role="alert" className="error-text">
+              {submitError}
+            </p>
+          )}
+          {limitReason === 'guest_limit' && me?.sign_in_available && (
+            <p>
+              <a data-testid="sign-in-link-limit" href={GOOGLE_LOGIN_URL}>
+                Sign in with Google
+              </a>{' '}
+              for more questions.
+            </p>
+          )}
+
+          {!started && (
+            <section className="starters" aria-labelledby="starters-title">
+              <h2 id="starters-title">Or start with one of these</h2>
+              {STARTERS.map((starter) => (
+                <button
+                  key={starter}
+                  type="button"
+                  className="quiet"
+                  disabled={!ready}
+                  onClick={() => void ask(starter)}
+                >
+                  {starter}
+                </button>
               ))}
-            </select>
-          </div>
+            </section>
+          )}
 
-          <div className="field">
-            <label htmlFor="season-select">Season</label>
-            <select
-              id="season-select"
-              data-testid="season-select"
-              value={selectedSeason?.number ?? ''}
-              onChange={(event) =>
-                handleSeasonChange(Number(event.target.value))
-              }
-              disabled={selectedShow === null}
-            >
-              {(selectedShow?.seasons ?? []).map((item) => (
-                <option key={item.number} value={item.number}>
-                  Season {item.number}
-                </option>
+          {earlier.length > 0 && (
+            <section className="earlier" aria-labelledby="earlier-title">
+              <h2 id="earlier-title">Earlier questions</h2>
+              {earlier.map((entry) => (
+                <details key={entry.id} data-testid="earlier-question">
+                  <summary>
+                    {entry.question}
+                    <span className="note">
+                      {askedAt(entry.response, shows)}
+                    </span>
+                  </summary>
+                  <AnswerBody response={entry.response} />
+                </details>
               ))}
-            </select>
-          </div>
+            </section>
+          )}
 
-          <div className="field">
-            <label htmlFor="episode-select">Episode</label>
-            <select
-              id="episode-select"
-              data-testid="episode-select"
-              value={selectedEpisodeNumber ?? ''}
-              onChange={(event) => setEpisode(Number(event.target.value))}
-              disabled={selectedSeason === null}
-            >
-              {(selectedSeason?.episodes ?? []).map((item) => (
-                <option key={item.number} value={item.number}>
-                  Episode {item.number}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="field">
-            <label htmlFor="model-select">Answer model</label>
-            <select
-              id="model-select"
-              data-testid="model-select"
-              value={modelId ?? ''}
-              onChange={(event) => setModelId(event.target.value || null)}
-              disabled={
-                modelsState.status !== 'ok' || modelsState.data.length === 0
-              }
-            >
-              {modelsState.status === 'ok' &&
-                modelsState.data.map((model) => (
+          {models.length > 0 && (
+            <details className="settings">
+              <summary>Settings</summary>
+              <label htmlFor="model-select">Answers written by</label>
+              <select
+                id="model-select"
+                data-testid="model-select"
+                value={modelId ?? ''}
+                onChange={(event) => setModelId(event.target.value || null)}
+              >
+                {models.map((model) => (
                   <option key={model.id} value={model.id}>
                     {model.label}
                   </option>
                 ))}
-            </select>
-          </div>
-
-          <div className="field">
-            <label htmlFor="timestamp-input">Timestamp (mm:ss)</label>
-            <input
-              id="timestamp-input"
-              data-testid="timestamp-input"
-              type="text"
-              inputMode="numeric"
-              autoComplete="off"
-              placeholder="10:30"
-              value={timestamp}
-              onChange={(event) => setTimestamp(event.target.value)}
-              aria-invalid={timestampError !== null}
-              aria-describedby={
-                timestampError !== null ? 'timestamp-error' : undefined
-              }
-            />
-            {timestampError !== null && (
-              <p
-                id="timestamp-error"
-                data-testid="timestamp-error"
-                className="error-text"
-              >
-                {timestampError}
-              </p>
-            )}
-          </div>
-
-          <div className="field">
-            <label htmlFor="question-input">Question</label>
-            <textarea
-              id="question-input"
-              data-testid="question-input"
-              rows={3}
-              maxLength={MAX_QUESTION_LENGTH}
-              value={question}
-              onChange={(event) => setQuestion(event.target.value)}
-              placeholder="What is going on here?"
-            />
-          </div>
-
-          <button type="submit" data-testid="ask-submit" disabled={!canSubmit}>
-            {pending ? 'Asking…' : 'Ask'}
-          </button>
-        </form>
-
-        {submitError !== null && (
-          <p data-testid="form-error" role="alert" className="error-text">
-            {submitError}
-          </p>
-        )}
-        {limitReason === 'guest_limit' && me?.sign_in_available && (
-          <p>
-            <a data-testid="sign-in-link-limit" href={GOOGLE_LOGIN_URL}>
-              Sign in with Google
-            </a>{' '}
-            for more questions.
-          </p>
-        )}
-      </section>
-
-      {result !== null && (
-        <section
-          aria-label="Answer"
-          aria-live="polite"
-          data-testid="answer-panel"
-          className="answer-panel"
-        >
-          <h2>Answer</h2>
-          <p data-testid="answer-text">{result.answer}</p>
-          <p data-testid="answer-model">
-            Answered by{' '}
-            {modelsState.status === 'ok'
-              ? (modelsState.data.find((model) => model.id === result.model)
-                  ?.label ?? result.model)
-              : result.model}
-          </p>
-          <p data-testid="cutoff-line">
-            Through {cutoffShowTitle} S{result.cutoff.season}E
-            {result.cutoff.episode} at {formatMmSs(result.cutoff.timestamp_sec)}
-          </p>
-          {result.citations.length > 0 && (
-            <>
-              <h3>Citations</h3>
-              <ul data-testid="citations">
-                {result.citations.map((citation, index) => (
-                  <li key={index}>
-                    S{citation.season}E{citation.episode} ·{' '}
-                    {formatMmSs(citation.start_sec)}–
-                    {formatMmSs(citation.end_sec)}
-                  </li>
-                ))}
-              </ul>
-            </>
+              </select>
+            </details>
           )}
-        </section>
+        </>
       )}
     </main>
   )
+}
+
+/** The server's cutoff in words, so a kept answer still says what it covers. */
+function askedAt({ cutoff }: AskResponse, shows: Array<ShowSummary>): string {
+  const title =
+    shows.find((show) => show.slug === cutoff.show_slug)?.title ??
+    cutoff.show_slug
+  return `Asked at ${formatMmSs(cutoff.timestamp_sec)} in ${title}, season ${cutoff.season}, episode ${cutoff.episode}`
 }

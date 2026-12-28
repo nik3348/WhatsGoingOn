@@ -7,9 +7,9 @@ never reveal anything from later than that point.
 ## Stack and layout
 
 - `apps/web` — TanStack Start (React, Vite; pnpm workspace package `web`).
-  Dev server http://localhost:3000; home route is the Q&A UI (picker from
-  `/shows`, mm:ss timestamp, question, answer panel with cutoff +
-  citations) plus an API `/health` status.
+  Dev server http://localhost:3000; the home route is the whole UI: place
+  sentence, question, answer with cited lines. Changing episode must clear
+  the time, or the old one could reveal the new episode.
 - `apps/api` — FastAPI, SQLAlchemy 2 (sync, psycopg), Alembic, uv.
   Entrypoint `app.main:app`; models in `app/models.py`.
 - Auth: guest-first — anonymous asks under per-IP daily allowances
@@ -80,7 +80,8 @@ A chunk is retrievable only within the viewer's show AND iff:
   `/ask` accepts an optional registry-validated `model` id (unknown → 422)
   and echoes the resolved id. Answers are grounded only in the
   cutoff-filtered chunks; citations are the excerpts the model marked (`[3]`),
-  parsed and stripped by `extract_citations`.
+  parsed and stripped by `extract_citations`. The prompt allows only `- `
+  bullets and `**bold**`, which the web `parseAnswer` renders.
 - `/ask` sends the whole allowed transcript up to `MAX_TRANSCRIPT_CHARS` (env,
   default 400,000). Over that it keeps the newest chunks and adds vector-search
   matches from older ones; only then is an embedding call made. There is no
@@ -107,7 +108,7 @@ Web, from repo root:
     pnpm --filter web typecheck
     pnpm --filter web test     # single file: pnpm --filter web test src/lib/api.test.ts
     pnpm --filter web exec playwright install chromium   # once; browser downloads outside the repo
-    pnpm --filter web test:e2e # smoke: db up + migrations applied; Playwright starts API (FAKE_PROVIDERS=1) + web, seeds e2e fixture via ingest CLI
+    pnpm --filter web test:e2e # smoke: db up + migrations applied; Playwright starts API (FAKE_PROVIDERS=1) + web, seeds e2e fixture via ingest CLI; WEB_PORT=3001 if 3000 is taken
     pnpm --filter web build    # regenerates src/routeTree.gen.ts (committed)
 
 API, inside `apps/api`:
