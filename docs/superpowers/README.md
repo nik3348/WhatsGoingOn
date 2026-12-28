@@ -12,6 +12,7 @@ of retro-ticking its checkboxes, which stay frozen as written.
 | Audit must-fix (provider 503s, rate limiting, Postgres bind) | none — the plan is the spec (audit findings reproduced in its Goal/Constraints) | `plans/2026-12-16-audit-must-fix.md` | Tasks 1 & 3 implemented 2026-12-16, commit `37002cd`; Task 2 superseded by the auth design above |
 | Model picker: DeepSeek Flash default, viewer-selectable answers | `specs/2026-12-16-model-picker-design.md` | `plans/2026-12-16-model-picker.md` | Implemented 2026-12-16, commit `2b9cd1b` (docs; feature + review-fix commits on `feature/model-picker`, see git log) |
 | Production readiness roadmap (items 1–8) | `specs/2026-12-17-production-readiness-design.md` | Item 1: `plans/2026-12-17-real-provider-validation.md` | Spec approved 2026-12-17; item 1 implemented 2026-12-17 (commits `19516a8`..`2456313`; live eval 10/10, threshold 0.55); items 2–8 planned as each starts |
+| Transcript context: answer from the whole allowed transcript | `specs/2026-12-28-transcript-context-design.md` | `plans/2026-12-28-transcript-context.md` | Implemented 2026-12-28, commits `e1c0f43`..`4e2ae02`; live eval not run yet. Removes item 1's threshold |
 
 Steps 0–5 (schema, ingestion, retrieval, `/ask`, web UI, demo eval)
 predate this index; their standing spec is `AGENTS.md` plus the test

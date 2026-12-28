@@ -62,11 +62,12 @@ it is safe to re-ingest.
     }'
 
   The cutoff is computed server-side from `season`/`episode`/
-  `timestamp_sec`; only chunks ending at or before it are retrieved. The
-  response echoes the cutoff and lists cited chunk ranges
-  (`citations`). If nothing allowed is relevant enough, it returns
-  `insufficient_context: true` with a fixed "not available yet" answer
-  and makes no model call. Daily allowances are enforced before any
+  `timestamp_sec`; only chunks ending at or before it are used. The model
+  gets that whole transcript, or for long shows the most recent part plus
+  the closest older chunks. The response echoes the cutoff and lists the
+  chunk ranges the model cited (`citations`). If nothing has aired yet it
+  returns `insufficient_context: true` with a fixed "not available yet"
+  answer and makes no model call. Daily allowances are enforced before any
   provider call; over-limit asks return 429 with a machine-readable
   `reason` (see Auth below).
 - `GET /auth/google/login`, `GET /auth/google/callback` — Google sign-in
@@ -75,13 +76,12 @@ it is safe to re-ingest.
 - `GET /auth/me` — current identity for the header UI:
   `{signed_in, sign_in_available, email, display_name}`.
 
-`/ask` needs `VOYAGE_API_KEY` (query embedding) and at least one answer key:
-`DEEPSEEK_API_KEY` (default model `deepseek-flash`) and/or
-`ANTHROPIC_API_KEY` (`claude-haiku-5-5`); `ANSWER_MODEL` env overrides the
-default. `MAX_CONTEXT_DISTANCE` env (default `0.55`, cosine distance 0..2,
-lower = stricter) sets the relevance-only grounding threshold; it never
-affects the spoiler cutoff. Missing keys produce 503, never an ungrounded
-answer. Provider
+`/ask` needs at least one answer key: `DEEPSEEK_API_KEY` (default model
+`deepseek-flash`) and/or `ANTHROPIC_API_KEY` (`claude-haiku-5-5`);
+`ANSWER_MODEL` env overrides the default. `MAX_TRANSCRIPT_CHARS` env (default
+`400000`, roughly 100k tokens) caps the transcript sent per question, and so
+its cost. Only shows longer than that need `VOYAGE_API_KEY` at question time;
+ingestion always does. Missing keys produce 503, never an ungrounded answer. Provider
 failures during a question (outage, malformed response) also produce 503.
 
 ## Auth (Google sign-in)

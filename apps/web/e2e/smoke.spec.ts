@@ -1,8 +1,6 @@
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
 
-// Must match the single cue in fixtures/demo.srt exactly: with the fake
-// embedder only an identical string produces a zero-distance chunk.
 const QUESTION = 'Who is standing at the door?'
 
 /** Open the page and wait until hydration + /shows have settled. */

@@ -25,10 +25,11 @@ Steps 0a–5 done and verified on 2026-12-14: API serves `/health`, `/shows`, an
     `VoyageEmbedder` (httpx, document/query input types)
   - `app/ingestion.py` — `ingest_episode`, per-episode delete-and-insert
   - `app/ingest.py` — `python -m app.ingest` CLI (`--fake-embedder`)
-  - `app/retrieval.py` — `retrieve_chunks`, `cutoff_predicate` (show-scoped
-    SQL cutoff before ranking and `LIMIT`) and `RetrievedChunk`
+  - `app/retrieval.py` — `cutoff_predicate` (show-scoped SQL cutoff),
+    `load_transcript` (newest allowed chunks up to a budget) and
+    `retrieve_chunks` (vector search); `AllowedChunk`, `RetrievedChunk`
   - `app/answering.py` — `answer_question`, prompt building,
-    `MAX_CONTEXT_DISTANCE` insufficient-context path, `AnswerModel` +
+    `extract_citations`, `AnswerModel` +
     provider registry (`ANSWER_PROVIDERS`: `deepseek-flash` default via
     `DeepSeekAnswerModel`, `claude-haiku-5-5` via `AnthropicAnswerModel`;
     `advertised_answer_providers` keyed by env key, `fake` under
@@ -67,8 +68,7 @@ Steps 0a–5 done and verified on 2026-12-14: API serves `/health`, `/shows`, an
     server's flooring `format_timestamp`), `timestamp.test.ts`
   - `playwright.config.ts` + `e2e/smoke.spec.ts` (grounded,
     insufficient-context, invalid-timestamp) + `e2e/global-setup.ts`
-    (seeds `e2e/fixtures/demo.srt` via `app.ingest --fake-embedder`;
-    the cue text is exactly the smoke question so fake vectors match)
+    (seeds `e2e/fixtures/demo.srt` via `app.ingest --fake-embedder`)
   - `src/routeTree.gen.ts` — generated on dev/build, committed
   - `vitest.config.ts`, ESLint/Prettier configs
   - Dev server http://localhost:3000
@@ -117,10 +117,12 @@ Steps 0a–5 done and verified on 2026-12-14: API serves `/health`, `/shows`, an
 
 ## Retrieval path
 
-`app/retrieval.py` builds one statement: `WHERE` = show id + lexicographic
-`(season, episode)` cutoff (`end_sec <= timestamp_sec` for the current
-episode) + `embedding_model` guard, then `ORDER BY embedding <=> query`
-cosine distance, then `LIMIT` (default 8). No Python-side filtering.
+`load_transcript` returns the newest allowed chunks in story order. Window
+functions over the already-filtered rows keep a chunk while the chunks newer
+than it total less than the budget, so the current scene is always included.
+`retrieve_chunks` is one statement: `WHERE` = the same cutoff +
+`embedding_model` equal to the embedder's + ids already sent excluded, then
+cosine distance, then `LIMIT`. No Python-side filtering in either.
 Chunk `end_sec` is the maximum cue end in the chunk, so overlapping cues
 cannot understate the cutoff. See `AGENTS.md` → "Spoiler invariant" and the
 `spoiler-guard` skill; boundary/canary tests live in
@@ -128,12 +130,13 @@ cannot understate the cutoff. See `AGENTS.md` → "Spoiler invariant" and the
 
 ## Answer path
 
-`answer_question` calls `retrieve_chunks` (SQL cutoff), then drops chunks
-farther than `MAX_CONTEXT_DISTANCE` (relevance only), and if any remain
-builds a system+user prompt from exactly those chunks plus the server
-cutoff. `SYSTEM_PROMPT` forbids later scenes/episodes/seasons, outside
-knowledge, and speculation; citations mirror the chunks sent. With no
-chunk within threshold it returns `INSUFFICIENT_CONTEXT_ANSWER` without
+`answer_question` loads the transcript (`MAX_TRANSCRIPT_CHARS`). If it is
+incomplete, it adds the 40 closest older chunks and tells the model that
+dialogue is omitted. The prompt puts the excerpts first (stable prefix for
+provider caching), then the server cutoff and question. `SYSTEM_PROMPT`
+forbids later scenes/episodes/seasons, outside knowledge, and speculation,
+and asks for `[n]` markers, which become the citations. With no allowed chunk
+it returns `INSUFFICIENT_CONTEXT_ANSWER` without
 calling the model. `POST /ask` computes the cutoff from the request and
 echoes it; `GET /shows` exposes only the show slug/title and season/episode
 numbers — no episode titles, chunk text, or timestamps. Before answering,
@@ -146,15 +149,13 @@ unset Google env vars = guest-only mode.
 ## Demo evaluation
 
 `tests/test_demo_eval.py` ingests `data/demo` with `FakeEmbedder` under a
-throwaway slug (plus an other-show canary chunk) and sweeps every chunk ×
-viewer position (`POSITIONS`, incl. end−1/end pairs): allowed chunks must
-be cited and appear in the prompt's CONTEXT section; denied chunks must
-yield the insufficient-context answer with zero model calls. Questions
-are chunk texts verbatim (fake embedder grounds only on exact match), so the sweep measures cutoff exclusion of the target chunk, not semantics or multi-chunk prompt leakage (covered by `test_answering.py`'s `max_distance=2.0` cases and `test_retrieval.py`'s filter-before-LIMIT canaries). It also asserts demo episode titles never appear in `/shows`.
+throwaway slug (plus an other-show canary chunk) and asks from every
+`POSITIONS` entry (incl. end−1/end pairs), with the whole transcript and with
+a tiny budget. The prompt CONTEXT and citations must equal the allowed set.
+It also asserts demo episode titles never appear in `/shows`.
 The live counterpart (`live_eval.py`, natural questions, real providers,
 opt-in `--run`) re-ingests as `harbor-lights-live` and checks citations,
-prompt CONTEXT, and answer markers per case, printing top retrieval
-distances to judge `MAX_CONTEXT_DISTANCE` on real vectors.
+prompt CONTEXT, and answer markers per case.
 
 ## Canonical commands
 
@@ -172,8 +173,8 @@ commands in `data/demo/README.md`).
 - ANN index + chunk-constant tuning: consciously deferred (measured
   2026-12-16: 13 chunks / 4 episodes / 2 shows in the dev DB). Exact
   scan after the cutoff filter stands until volume grows by orders of
-  magnitude or latency/recall hurts. Live eval 2026-12-17 (Harbor Lights,
-  real Voyage + DeepSeek, `docs/evals/2026-12-17-live-eval.md`): threshold
-  default raised 0.5 → 0.55 (env `MAX_CONTEXT_DISTANCE`, relevance-only);
-  chunk constants unchanged; re-tune threshold against real show data in
-  production-readiness item 8.
+  magnitude or latency/recall hurts. The 2026-12-17 threshold tuning
+  (`docs/evals/2026-12-17-live-eval.md`) is obsolete: the threshold was
+  removed on 2026-12-28.
+- Transcript answers have not been run against live providers yet; run
+  `live_eval --run`, then real show data in production-readiness item 8.

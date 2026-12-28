@@ -27,21 +27,20 @@ From `apps/api` (db up + `uv run alembic upgrade head` first):
         --season 2 --episode 1 --episode-title "The Lamp Room" --fake-embedder
 
 Re-running an episode replaces its cues/chunks atomically. For real
-grounded answers instead of fake ones, drop `--fake-embedder`, set
-`VOYAGE_API_KEY`/`ANTHROPIC_API_KEY`, and re-ingest.
+answers, run the API without `FAKE_PROVIDERS` and with an answer key set.
 
-Note: with the fake embedder, a question only grounds when it exactly
-equals a chunk's text (see `apps/api/tests/test_demo_eval.py`), so the
-offline demo is for exercising the cutoff paths and UI, not semantics.
+Note: the fake embedder is enough for real answers on this demo. It is short
+enough to be sent whole, so only `DEEPSEEK_API_KEY` or `ANTHROPIC_API_KEY`
+matters. Vector search is used only for shows over `MAX_TRANSCRIPT_CHARS`,
+and those must be ingested with real embeddings.
 
 ## Spoiler evaluation
 
     uv run pytest tests/test_demo_eval.py -v
 
-Sweeps every demo chunk: at `end_sec` the chunk is retrievable and cited;
-one second earlier (same episode) neither the chunk nor its text reaches
-the prompt/model; earlier-episode secrets are allowed from the next
-episode's first second.
+Asks from many viewer positions and checks that the prompt and citations
+hold exactly the chunks allowed there, both with the whole transcript and
+with a tiny budget that forces vector search.
 
 Live-provider counterpart (natural questions, real Voyage/Anthropic,
 paid calls, opt-in): from `apps/api`, `uv run python -m live_eval` for

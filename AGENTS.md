@@ -44,8 +44,8 @@ A chunk is retrievable only within the viewer's show AND iff:
   file-order last cue: overlapping or out-of-order cues must not understate
   it. Ingestion sorts cues by start; the chunker uses the running max end.
 - Filter in SQL **before** vector ranking and `LIMIT` — never
-  retrieve-then-filter. Every retrieval path (SQL and pgvector) applies the
-  same bound; a second code path without it is a bug.
+  retrieve-then-filter. Both paths (`load_transcript` and `retrieve_chunks`)
+  use `cutoff_predicate`; a code path without it is a bug.
 - `chunks` denormalise `show_id`/`season`/`episode` so the bound is a
   single-table predicate; `ix_chunks_cutoff` covers
   `(show_id, season, episode, end_sec)`. No ANN index for MVP — exact scan
@@ -68,7 +68,8 @@ A chunk is retrievable only within the viewer's show AND iff:
   `input_type="query"`. Constants live in `app/config.py`; the dimension is
   baked into `chunks.embedding vector(1024)`.
 - Changing model or dimensions = migration + full re-embed. Retrieval must
-  reject query embeddings from any other model (`chunks.embedding_model`).
+  reject query embeddings from any other model (`chunks.embedding_model`,
+  written from `Embedder.model`; fake vectors are labelled `fake`).
 - Answers: provider registry in `app/answering.py` behind the `AnswerModel`
   interface (httpx). Default `deepseek-flash` via DeepSeek Chat Completions
   (`DEEPSEEK_API_KEY`; thinking disabled, temperature 0); Anthropic
@@ -77,20 +78,23 @@ A chunk is retrievable only within the viewer's show AND iff:
   in `app/config.py`) picks the unselected-request default; `GET /models`
   advertises keyed providers for the viewer's per-question picker, and
   `/ask` accepts an optional registry-validated `model` id (unknown → 422)
-  and echoes the resolved id. Answers are grounded only in the retrieved,
-  cutoff-filtered chunks; citations mirror those chunks.
-- `/ask` returns a fixed "not available yet" answer without calling the
-  model when no allowed chunk is within `MAX_CONTEXT_DISTANCE`
-  (env-tunable, default `0.55`, wired from `app/config.py`); the threshold
-  is relevance-only, never the cutoff.
+  and echoes the resolved id. Answers are grounded only in the
+  cutoff-filtered chunks; citations are the excerpts the model marked (`[3]`),
+  parsed and stripped by `extract_citations`.
+- `/ask` sends the whole allowed transcript up to `MAX_TRANSCRIPT_CHARS` (env,
+  default 400,000). Over that it keeps the newest chunks and adds vector-search
+  matches from older ones; only then is an embedding call made. There is no
+  relevance threshold. With no allowed chunk it returns a fixed "not available
+  yet" answer without calling the model; the model uses the same sentence to
+  refuse, which sets `insufficient_context`.
 - Put both behind `Embedder`/`AnswerModel` interfaces with fakes for tests;
   no test may call a paid API.
 - `FAKE_PROVIDERS=1` (exact value, dev only — never production) swaps the
   HTTP layer to `FakeEmbedder`/`FakeAnswerModel` for the Playwright smoke
   test (the model registry then advertises only `fake`); startup logs a
-  warning. FakeEmbedder hashes full text, so it only
-  grounds when the query exactly equals a chunk's text — the e2e seed and
-  the demo eval sweep rely on that. Tests normally use
+  warning. FakeEmbedder hashes full text, so
+  vector search only finds a chunk when the query equals its text — the
+  over-budget tests rely on that. Tests normally use
   `dependency_overrides` instead.
 
 ## Canonical commands (verified 2026-12-14)

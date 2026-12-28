@@ -5,9 +5,7 @@ import { fileURLToPath } from 'node:url'
 /**
  * Seed the demo episode through the real ingest CLI with the fake embedder.
  *
- * The single cue's text is exactly the question the smoke test asks, so the
- * deterministic FakeEmbedder gives the chunk and the query the same vector
- * (distance 0) and the grounded path fires without any provider keys.
+ * The fake answer cites excerpt [1], which is the fixture's only cue.
  */
 export default function globalSetup(): void {
   const e2eDir = path.dirname(fileURLToPath(import.meta.url))

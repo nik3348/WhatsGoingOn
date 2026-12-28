@@ -1,6 +1,7 @@
 # Transcript Context Design
 
-Status: approved 2026-12-28 (owner approved the design in conversation).
+Status: approved 2026-12-28; implemented 2026-12-28 (commits `e1c0f43`..`4e2ae02`).
+Live providers not run yet.
 
 ## Why
 
