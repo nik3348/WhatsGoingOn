@@ -22,10 +22,7 @@ Live run (needs root ``.env`` keys + db up + migrations applied):
 manual UI use unless ``--cleanup`` is passed), then asks each case
 through ``answer_question`` with the real embedder and answer model,
 checking citations, prompt CONTEXT contents, and answer markers against
-the spoiler invariant. It also prints the active relevance threshold
-(override with ``--threshold``), top retrieval distances, and each case's
-target-chunk distance to judge ``MAX_CONTEXT_DISTANCE`` against real
-vectors.
+the spoiler invariant.
 """
 
 from __future__ import annotations
@@ -50,7 +47,6 @@ from app.db import SessionLocal, ping_db
 from app.embeddings import VoyageEmbedder
 from app.ingestion import ingest_episode
 from app.models import Chunk, Show
-from app.retrieval import retrieve_chunks
 from app.subtitles import parse_file
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -132,6 +128,17 @@ CASES: tuple[LiveCase, ...] = (
         target_key=(1, 1, 50.0, 67.0),
         expect_grounded=True,
         answer_markers=("frank ellis",),
+    ),
+    # Broad questions resemble no line of dialogue; vector search missed them.
+    LiveCase(
+        name="broad-scene-allowed-67",
+        season=1,
+        episode=1,
+        timestamp_sec=67.0,
+        question="What is going on here?",
+        target_key=(1, 1, 50.0, 67.0),
+        expect_grounded=True,
+        answer_markers=("finn", "frank ellis"),
     ),
     LiveCase(
         name="ledger-denied-66",
@@ -241,13 +248,6 @@ def db_chunk_texts(session: Session) -> dict[CitationKey, str]:
     }
 
 
-def effective_threshold(override: float | None) -> float:
-    """CLI threshold override, else the configured relevance threshold."""
-    if override is not None:
-        return override
-    return get_settings().max_context_distance
-
-
 def evaluate_case(
     session: Session,
     case: LiveCase,
@@ -255,39 +255,8 @@ def evaluate_case(
     embedder: VoyageEmbedder,
     model: RecordingAnswerModel,
     chunk_texts: dict[CitationKey, str],
-    max_distance: float,
 ) -> list[str]:
     """Run one case; return a list of failure messages (empty = pass)."""
-    show_id = session.scalar(select(Show.id).where(Show.slug == LIVE_SLUG))
-    assert show_id is not None
-    retrieved = retrieve_chunks(
-        session,
-        show_id=show_id,
-        season=case.season,
-        episode=case.episode,
-        timestamp_sec=case.timestamp_sec,
-        query=case.question,
-        embedder=embedder,
-    )
-    top = ", ".join(
-        f"S{c.season}E{c.episode}[{c.start_sec:g}-{c.end_sec:g}] d={c.distance:.3f}"
-        for c in retrieved[:3]
-    )
-    print(f"  top retrieval: {top or '(none)'}")
-    if case.target_key is not None:
-        target_chunk = next(
-            (
-                c
-                for c in retrieved
-                if (c.season, c.episode, c.start_sec, c.end_sec) == case.target_key
-            ),
-            None,
-        )
-        if target_chunk is None:
-            print("  target distance: (not in retrieved list)")
-        else:
-            print(f"  target distance: d={target_chunk.distance:.3f}")
-
     failures: list[str] = []
     result: AnswerResult = answer_question(
         session,
@@ -298,7 +267,6 @@ def evaluate_case(
         question=case.question,
         embedder=embedder,
         model=model,
-        max_distance=max_distance,
     )
     print(f"  answer: {result.answer[:200]!r}")
     print(
@@ -320,10 +288,7 @@ def evaluate_case(
 
     if case.expect_grounded:
         if result.insufficient_context:
-            failures.append(
-                f"insufficient_context despite expected grounding "
-                f"(see top distances vs threshold={max_distance:g})"
-            )
+            failures.append("insufficient_context despite expected grounding")
         if case.target_key is not None and not target_cited:
             failures.append(f"target chunk {case.target_key} not cited")
         if case.target_key is not None and not target_in_context:
@@ -343,7 +308,7 @@ def evaluate_case(
     return failures
 
 
-def run_live(*, cleanup: bool, model_id: str | None, threshold: float) -> int:
+def run_live(*, cleanup: bool, model_id: str | None) -> int:
     if not ping_db():
         print(
             "PostgreSQL is not reachable. Start it (`docker compose up -d db`) "
@@ -386,7 +351,6 @@ def run_live(*, cleanup: bool, model_id: str | None, threshold: float) -> int:
                 )
             chunk_texts = db_chunk_texts(session)
 
-            print(f"Relevance threshold: {threshold:g}")
             for case in CASES:
                 print(
                     f"\n[{case.name}] S{case.season}E{case.episode} "
@@ -400,7 +364,6 @@ def run_live(*, cleanup: bool, model_id: str | None, threshold: float) -> int:
                     embedder=embedder,
                     model=model,
                     chunk_texts=chunk_texts,
-                    max_distance=threshold,
                 )
                 if failures:
                     for failure in failures:
@@ -423,15 +386,13 @@ def run_live(*, cleanup: bool, model_id: str | None, threshold: float) -> int:
     return 0 if passed == len(CASES) else 1
 
 
-def print_plan(threshold: float) -> int:
+def print_plan() -> int:
     errors = validate_cases()
     print("Live eval plan (dry-run — no keys, DB, or network used)")
-    print(f"Relevance threshold: {threshold:g}")
     print(
         f"With --run this re-ingests {len(EPISODES)} episodes under slug "
         f"{LIVE_SLUG!r} with Voyage embeddings, then runs {len(CASES)} cases "
-        f"(~1 query embedding + ~1 answer call each; denied cases that are "
-        f"insufficient-context skip the answer call)."
+        f"(1 answer call each, except where nothing has aired yet)."
     )
     for case in CASES:
         kind = "grounded" if case.expect_grounded else "denied  "
@@ -469,33 +430,21 @@ def main(argv: list[str] | None = None) -> int:
         ),
     )
     parser.add_argument(
-        "--threshold",
-        type=float,
-        default=None,
-        help=(
-            "relevance threshold override in [0, 2] (default: "
-            "MAX_CONTEXT_DISTANCE setting)"
-        ),
-    )
-    parser.add_argument(
         "--cleanup",
         action="store_true",
         help="delete the harbor-lights-live show after a --run",
     )
     args = parser.parse_args(argv)
-    if args.threshold is not None and not (0.0 <= args.threshold <= 2.0):
-        parser.error("--threshold must be between 0 and 2")
     if args.cleanup and not args.run:
         parser.error("--cleanup only applies with --run")
-    threshold = effective_threshold(args.threshold)
     if not args.run:
-        return print_plan(threshold)
+        return print_plan()
     errors = validate_cases()
     if errors:
         for error in errors:
             print(f"INVALID: {error}", file=sys.stderr)
         return 1
-    return run_live(cleanup=args.cleanup, model_id=args.model, threshold=threshold)
+    return run_live(cleanup=args.cleanup, model_id=args.model)
 
 
 if __name__ == "__main__":

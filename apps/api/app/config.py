@@ -28,7 +28,9 @@ EMBEDDING_DIMENSIONS = 1024
 # Haiku stays selectable when ANTHROPIC_API_KEY is set (see the provider
 # registry in app/answering.py); ANSWER_MODEL env overrides this default.
 ANSWER_MODEL = "deepseek-flash"
-DEFAULT_MAX_CONTEXT_DISTANCE = 0.55
+# Prompt budget for the transcript, roughly 100k tokens. It bounds the cost
+# of one ask; longer shows add vector search for what does not fit.
+DEFAULT_MAX_TRANSCRIPT_CHARS = 400_000
 
 
 def _env_int(name: str, default: int) -> int:
@@ -38,13 +40,9 @@ def _env_int(name: str, default: int) -> int:
         return default
 
 
-def _env_distance(name: str, default: float) -> float:
-    try:
-        value = float(os.getenv(name, str(default)))
-    except ValueError:
-        return default
-    # Cosine distance is in [0, 2]; reject NaN and out-of-range values.
-    return value if 0.0 <= value <= 2.0 else default
+def _env_positive_int(name: str, default: int) -> int:
+    value = _env_int(name, default)
+    return value if value >= 1 else default
 
 
 @dataclass(frozen=True)
@@ -57,9 +55,7 @@ class Settings:
     # Default answer model when a request does not pick one (registry id in
     # app/answering.py); ANSWER_MODEL env overrides, blank falls back.
     answer_model: str = ANSWER_MODEL
-    # Relevance threshold for grounding an answer (cosine distance; relevance
-    # only, never the spoiler cutoff). Lower is stricter.
-    max_context_distance: float = DEFAULT_MAX_CONTEXT_DISTANCE
+    max_transcript_chars: int = DEFAULT_MAX_TRANSCRIPT_CHARS
     # Daily ask allowances (0 disables that tier). GLOBAL_DAILY_ASKS=0 removes
     # the hard spend ceiling — local dev only, unsafe when public.
     guest_daily_asks: int = 5
@@ -89,8 +85,8 @@ class Settings:
             web_origin=os.getenv("WEB_ORIGIN", "http://localhost:3000"),
             fake_providers=os.getenv("FAKE_PROVIDERS", "") == "1",
             answer_model=os.getenv("ANSWER_MODEL", "").strip() or ANSWER_MODEL,
-            max_context_distance=_env_distance(
-                "MAX_CONTEXT_DISTANCE", DEFAULT_MAX_CONTEXT_DISTANCE
+            max_transcript_chars=_env_positive_int(
+                "MAX_TRANSCRIPT_CHARS", DEFAULT_MAX_TRANSCRIPT_CHARS
             ),
             guest_daily_asks=_env_int("GUEST_DAILY_ASKS", 5),
             user_daily_asks=_env_int("USER_DAILY_ASKS", 50),

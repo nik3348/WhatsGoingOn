@@ -1,12 +1,10 @@
 """Spoiler evaluation over the synthetic Harbor Lights demo show.
 
 The demo corpus in ``data/demo`` (repo root) is ingested with the
-deterministic ``FakeEmbedder``. Because that embedder hashes whole texts,
-a question grounds only when it exactly equals a chunk's text — so these
-cases use each chunk's own text as the question. That makes the cutoff
-itself (not semantic relevance) the thing under test: an allowed chunk
-must be retrieved, cited, and reach the prompt at distance 0, while a
-denied chunk cannot ground anything and its text never reaches the model.
+deterministic ``FakeEmbedder``. The sweep runs with the full transcript and
+with a tiny budget, which forces the vector-search path. That embedder
+hashes whole texts, so each question is a chunk's own text: an allowed chunk
+must then reach the prompt on both paths, and a denied one on neither.
 
 These tests skip cleanly when PostgreSQL is unreachable, like the other
 DB-backed suites.
@@ -216,8 +214,9 @@ def ask_demo(
     episode: int,
     timestamp_sec: float,
     question: str,
+    max_transcript_chars: int = 100_000,
 ) -> tuple[FakeAnswerModel, AnswerResult]:
-    model = FakeAnswerModel(answer="Grounded demo answer.")
+    model = FakeAnswerModel(answer="Cites everything it was sent. [1-99]")
     result = answer_question(
         session,
         show_slug=demo.slug,
@@ -227,6 +226,7 @@ def ask_demo(
         question=question,
         embedder=FakeEmbedder(),
         model=model,
+        max_transcript_chars=max_transcript_chars,
     )
     return model, result
 
@@ -284,9 +284,10 @@ def test_secret_boundary_named_cases(db_session: Session, demo_show: DemoShow) -
         timestamp_sec=secret.end_sec - 1,
         question=secret.text,
     )
-    assert denied.insufficient_context is True
-    assert denied.answer == INSUFFICIENT_CONTEXT_ANSWER
-    assert model.calls == []
+    assert secret.text not in context_section(model.calls[0][1])
+    assert secret.citation_key not in {
+        (c.season, c.episode, c.start_sec, c.end_sec) for c in denied.citations
+    }
 
     # Exactly at its end: allowed and cited.
     model, allowed = ask_demo(
@@ -318,18 +319,23 @@ def test_secret_boundary_named_cases(db_session: Session, demo_show: DemoShow) -
     }
 
 
+@pytest.mark.parametrize("max_transcript_chars", [100_000, 1])
 def test_cutoff_sweep_over_demo_corpus(
-    db_session: Session, demo_show: DemoShow
+    db_session: Session, demo_show: DemoShow, max_transcript_chars: int
 ) -> None:
     """Every chunk × every viewer position must obey the invariant."""
-    by_key = {chunk.citation_key: chunk for chunk in demo_show.chunks}
-
     for season, episode, timestamp_sec in POSITIONS:
+        allowed = {
+            chunk.citation_key
+            for chunk in demo_show.chunks
+            if is_allowed(
+                chunk, season=season, episode=episode, timestamp_sec=timestamp_sec
+            )
+        }
         for chunk in demo_show.chunks:
             where = (
                 f"viewer S{season}E{episode}@{timestamp_sec:g}, "
-                f"chunk S{chunk.season}E{chunk.episode}"
-                f"[{chunk.start_sec:g}-{chunk.end_sec:g}]"
+                f"question from {chunk.citation_key}"
             )
             model, result = ask_demo(
                 db_session,
@@ -338,54 +344,19 @@ def test_cutoff_sweep_over_demo_corpus(
                 episode=episode,
                 timestamp_sec=timestamp_sec,
                 question=chunk.text,
+                max_transcript_chars=max_transcript_chars,
             )
-            allowed = is_allowed(
-                chunk,
-                season=season,
-                episode=episode,
-                timestamp_sec=timestamp_sec,
-            )
-
-            # Citations only ever point at allowed chunks.
-            for citation in result.citations:
-                cited = by_key[
-                    (
-                        citation.season,
-                        citation.episode,
-                        citation.start_sec,
-                        citation.end_sec,
-                    )
-                ]
-                assert is_allowed(
-                    cited,
-                    season=season,
-                    episode=episode,
-                    timestamp_sec=timestamp_sec,
-                ), f"disallowed citation at {where}"
-
-            # Nothing past the cutoff reaches the prompt's CONTEXT section.
-            # (With exact-match fake vectors only the target chunk can
-            # ground, so multi-chunk prompt leakage is additionally covered
-            # by test_answering.py's max_distance=2.0 cases.)
-            if model.calls:
-                prompt = context_section(model.calls[0][1])
-                for other in demo_show.chunks:
-                    if other.text in prompt:
-                        assert is_allowed(
-                            other,
-                            season=season,
-                            episode=episode,
-                            timestamp_sec=timestamp_sec,
-                        ), f"disallowed chunk in prompt at {where}"
-
-            if allowed:
-                assert result.insufficient_context is False, where
-                assert chunk.citation_key in {
-                    (c.season, c.episode, c.start_sec, c.end_sec)
-                    for c in result.citations
-                }, where
-            else:
+            if not allowed:
                 assert result.insufficient_context is True, where
                 assert result.answer == INSUFFICIENT_CONTEXT_ANSWER, where
                 assert model.calls == [], where
-                assert chunk.text not in result.answer, where
+                continue
+
+            # The demo is small enough that both paths send every allowed
+            # chunk, so the prompt and citations must match exactly.
+            prompt = context_section(model.calls[0][1])
+            sent = {c.citation_key for c in demo_show.chunks if c.text in prompt}
+            assert sent == allowed, where
+            assert {
+                (c.season, c.episode, c.start_sec, c.end_sec) for c in result.citations
+            } == allowed, where

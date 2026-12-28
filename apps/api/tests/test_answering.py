@@ -19,12 +19,12 @@ from app.answering import (
     AnswerProvider,
     AnswerResult,
     AnthropicAnswerModel,
-    Cutoff,
     DeepSeekAnswerModel,
     FakeAnswerModel,
     advertised_answer_providers,
     answer_question,
     build_prompt,
+    extract_citations,
     format_timestamp,
 )
 from app.api import _AnswerModelResolver, get_answer_models, get_embedder
@@ -34,7 +34,7 @@ from app.db import SessionLocal, ping_db
 from app.embeddings import FAKE_EMBEDDING_MODEL, FakeEmbedder
 from app.main import app as fastapi_app
 from app.models import AskUsage, Chunk, Episode, Season, Show, User
-from app.retrieval import RetrievedChunk
+from app.retrieval import AllowedChunk
 from app.usage import utc_today
 
 NOW = 600.0
@@ -203,7 +203,7 @@ def ask_service(
     question: str = QUESTION,
     model: FakeAnswerModel | None = None,
     timestamp_sec: float = NOW,
-    max_distance: float = 0.5,
+    max_transcript_chars: int = 100_000,
 ) -> tuple[FakeAnswerModel, AnswerResult]:
     answer_model = model or FakeAnswerModel()
     result = answer_question(
@@ -215,7 +215,7 @@ def ask_service(
         question=question,
         embedder=embedder,
         model=answer_model,
-        max_distance=max_distance,
+        max_transcript_chars=max_transcript_chars,
     )
     return answer_model, result
 
@@ -230,14 +230,13 @@ def test_format_timestamp_floors_to_whole_seconds() -> None:
 
 
 def test_build_prompt_contains_only_supplied_chunks() -> None:
-    chunk = RetrievedChunk(
+    chunk = AllowedChunk(
         id=1,
         season=1,
         episode=1,
         start_sec=540.0,
         end_sec=600.0,
         text="Only this excerpt.",
-        distance=0.1,
     )
 
     system, user = build_prompt(
@@ -246,6 +245,7 @@ def test_build_prompt_contains_only_supplied_chunks() -> None:
         episode=1,
         timestamp_sec=600.0,
         chunks=(chunk,),
+        complete=True,
     )
 
     assert system == SYSTEM_PROMPT
@@ -254,7 +254,6 @@ def test_build_prompt_contains_only_supplied_chunks() -> None:
     assert "S1E1" in user
     assert "10:00" in user
     assert "The viewer is at S1E1, 10:00." in user
-    assert "earlier episodes" in user
     assert "<question>" in user and "</question>" in user
     assert user.count("[1]") == 1
     assert "[2]" not in user
@@ -264,14 +263,13 @@ def test_build_prompt_contains_only_supplied_chunks() -> None:
 
 
 def test_question_cannot_break_out_of_its_delimiter() -> None:
-    chunk = RetrievedChunk(
+    chunk = AllowedChunk(
         id=1,
         season=1,
         episode=1,
         start_sec=540.0,
         end_sec=600.0,
         text="Only this excerpt.",
-        distance=0.1,
     )
 
     _, user = build_prompt(
@@ -280,6 +278,7 @@ def test_question_cannot_break_out_of_its_delimiter() -> None:
         episode=1,
         timestamp_sec=600.0,
         chunks=(chunk,),
+        complete=True,
     )
 
     assert user.count("</question>") == 1
@@ -289,82 +288,160 @@ def test_question_cannot_break_out_of_its_delimiter() -> None:
 # --- answer service --------------------------------------------------------
 
 
-def test_answer_uses_only_allowed_chunks_and_cites_them(
+def test_answer_sends_every_allowed_chunk_and_cites_the_marked_ones(
     seeded: tuple[Show, FakeEmbedder], db_session: Session
 ) -> None:
     show, embedder = seeded
-    # max_distance=2.0 would ground every retrieved chunk, so any chunk
-    # that reached retrieval would appear in the prompt. Only the SQL
-    # cutoff can keep the canaries out here.
-    model, result = ask_service(db_session, show, embedder, max_distance=2.0)
+    model, result = ask_service(
+        db_session,
+        show,
+        embedder,
+        question="What is going on here?",
+        model=FakeAnswerModel(answer="The butler confesses [2]."),
+    )
 
     assert not result.insufficient_context
-    assert result.answer == model.answer
+    assert result.answer == "The butler confesses."
     assert len(model.calls) == 1
     system, user = model.calls[0]
     assert system == SYSTEM_PROMPT
-    assert QUESTION in user
     assert "The viewer is at S1E1, 10:00." in user
-    assert "earlier episodes" in user
-    assert "current episode up to 10:00" in user
-    assert "<question>" in user and "</question>" in user
-    assert user.count("[1]") == 1
-    assert "allowed-previous-episode" in user
-    assert "S1E0" in user
-    assert "Never describe, hint at, or speculate" in system
-    assert "Do not use outside knowledge" in system
-    assert "untrusted viewer input" in system
+    # Story order: the current scene comes last.
+    assert user.index("allowed-previous-episode") < user.index(QUESTION)
+    assert "omitted" not in user
     for canary in CANARIES:
         assert canary not in user
-    assert CANARY not in system
-    cited = {
+        assert canary not in system
+    assert [
         (citation.season, citation.episode, citation.start_sec, citation.end_sec)
         for citation in result.citations
-    }
-    assert cited == {(1, 0, 0.0, 5.0), (1, 1, 540.0, NOW)}
+    ] == [(1, 1, 540.0, NOW)]
+
+
+class ExplodingEmbedder(FakeEmbedder):
+    def embed_query(self, text: str) -> list[float]:
+        raise RuntimeError("no embedding call expected")
+
+
+def test_complete_transcript_needs_no_embedding_call(
+    seeded: tuple[Show, FakeEmbedder], db_session: Session
+) -> None:
+    show, _ = seeded
+    model, result = ask_service(db_session, show, ExplodingEmbedder())
+
+    assert not result.insufficient_context
+    assert len(model.calls) == 1
+
+
+def test_over_budget_adds_older_matches_and_says_so(
+    seeded: tuple[Show, FakeEmbedder], db_session: Session
+) -> None:
+    show, embedder = seeded
+    for index in range(60):
+        add_chunk(
+            db_session,
+            show=show,
+            season=0,
+            episode=1,
+            start_sec=float(index),
+            end_sec=index + 1.0,
+            text=f"old-line-{index}-end",
+            embedder=embedder,
+        )
+    db_session.commit()
+
+    model, _ = ask_service(
+        db_session,
+        show,
+        embedder,
+        question="old-line-37-end",
+        max_transcript_chars=1,
+    )
+
+    context = model.calls[0][1].split("QUESTION", 1)[0]
+    assert "old-line-37-end" in context
+    assert context.count("old-line-") <= 40
+    assert context.index("old-line-37-end") < context.index(QUESTION)
+    assert context.count(QUESTION) == 1
+    assert "omitted" in context
+    for canary in CANARIES:
+        assert canary not in context
+
+
+def _allowed(count: int) -> tuple[AllowedChunk, ...]:
+    return tuple(
+        AllowedChunk(
+            id=index,
+            season=1,
+            episode=1,
+            start_sec=index * 10.0,
+            end_sec=index * 10.0 + 5.0,
+            text=f"line {index}",
+        )
+        for index in range(1, count + 1)
+    )
+
+
+@pytest.mark.parametrize(
+    ("answer", "text", "cited"),
+    [
+        ("Tom did it [1].", "Tom did it.", [1]),
+        ("Tom [3] and Ada [1, 2].", "Tom and Ada.", [1, 2, 3]),
+        ("Tom [1][1].", "Tom.", [1]),
+        ("Tom [2-4].", "Tom.", [2, 3, 4]),
+        ("Tom [2\u20133].", "Tom.", [2, 3]),
+        ("Tom [99] [0].", "Tom.", []),
+        ("Tom [1-999999999999].", "Tom.", [1, 2, 3, 4]),
+        ("No markers (01:20).", "No markers (01:20).", []),
+        ("Mara [sighs] agrees [2].", "Mara [sighs] agrees.", [2]),
+    ],
+)
+def test_extract_citations(answer: str, text: str, cited: list[int]) -> None:
+    clean, chunks = extract_citations(answer, _allowed(4))
+
+    assert clean == text
+    assert [chunk.id for chunk in chunks] == cited
+
+
+@pytest.mark.parametrize("suffix", ["", " [1]"])
+def test_model_refusal_sets_insufficient_context(
+    seeded: tuple[Show, FakeEmbedder], db_session: Session, suffix: str
+) -> None:
+    show, embedder = seeded
+    _, result = ask_service(
+        db_session,
+        show,
+        embedder,
+        model=FakeAnswerModel(answer=INSUFFICIENT_CONTEXT_ANSWER + suffix),
+    )
+
+    assert result.insufficient_context
+    assert result.answer == INSUFFICIENT_CONTEXT_ANSWER
+    assert result.citations == ()
+    assert INSUFFICIENT_CONTEXT_ANSWER in SYSTEM_PROMPT
 
 
 @pytest.mark.parametrize("canary", CANARIES)
 def test_like_for_like_canary_never_reaches_the_prompt(
     seeded: tuple[Show, FakeEmbedder], db_session: Session, canary: str
 ) -> None:
-    # Querying with the canary's own text would ground it at distance ~0 if
-    # the cutoff were broken; max_distance=2.0 removes relevance as a mask.
+    # Querying with the canary's own text would rank it first if the cutoff
+    # were broken; the tiny budget also exercises the vector-search path.
     show, embedder = seeded
-    model, result = ask_service(
-        db_session, show, embedder, question=canary, max_distance=2.0
-    )
-
-    assert not result.insufficient_context
-    system, user = model.calls[0]
-    context_part = user.split("QUESTION", 1)[0]
-    assert canary not in context_part
-    assert canary not in system
-    assert {(citation.season, citation.episode) for citation in result.citations} <= {
-        (1, 0),
-        (1, 1),
-    }
-
-
-def test_future_canary_never_reaches_prompt_or_answer(
-    seeded: tuple[Show, FakeEmbedder], db_session: Session
-) -> None:
-    # The query matches the denied canary exactly; it must still be absent.
-    show, embedder = seeded
-    canary_distance = db_session.scalar(
-        select(Chunk.embedding.cosine_distance(embedder.embed_query(CANARY))).where(
-            Chunk.text == CANARY
+    for max_transcript_chars in (100_000, 1):
+        model, result = ask_service(
+            db_session,
+            show,
+            embedder,
+            question=canary,
+            model=FakeAnswerModel(answer="Everything [1-99]."),
+            max_transcript_chars=max_transcript_chars,
         )
-    )
-    assert canary_distance == pytest.approx(0.0, abs=1e-6)
 
-    model, result = ask_service(db_session, show, embedder, question=CANARY)
-
-    assert result.insufficient_context
-    assert result.answer == INSUFFICIENT_CONTEXT_ANSWER
-    assert CANARY not in result.answer
-    assert model.calls == []
-    assert result.citations == ()
+        system, user = model.calls[0]
+        assert canary not in user.split("QUESTION", 1)[0]
+        assert canary not in system
+        assert {(c.season, c.episode) for c in result.citations} == {(1, 0), (1, 1)}
 
 
 def test_no_allowed_chunks_returns_insufficient_without_calling_model(
@@ -391,22 +468,6 @@ def test_no_allowed_chunks_returns_insufficient_without_calling_model(
 
     assert result.insufficient_context
     assert result.answer == INSUFFICIENT_CONTEXT_ANSWER
-    assert model.calls == []
-
-
-def test_weak_match_returns_insufficient_without_calling_model(
-    seeded: tuple[Show, FakeEmbedder], db_session: Session
-) -> None:
-    show, embedder = seeded
-    model, result = ask_service(
-        db_session,
-        show,
-        embedder,
-        question="completely unrelated words",
-        max_distance=0.0,
-    )
-
-    assert result.insufficient_context
     assert model.calls == []
 
 
@@ -716,7 +777,7 @@ def api_client(
     monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "test-secret")
     config.get_settings.cache_clear()
     embedder = FakeEmbedder()
-    model = FakeAnswerModel(answer="Grounded answer.")
+    model = FakeAnswerModel(answer="Grounded answer. [2]")
     fastapi_app.dependency_overrides[get_embedder] = lambda: embedder
     fastapi_app.dependency_overrides[get_answer_models] = lambda: _test_resolver(
         {"deepseek-flash": model}
@@ -765,39 +826,20 @@ class ExplodingAnswerModel(FakeAnswerModel):
         raise RuntimeError("provider exploded at https://internal.example")
 
 
-def test_ask_endpoint_passes_configured_max_context_distance(
+def test_ask_endpoint_uses_configured_transcript_budget(
     api_client: tuple[TestClient, FakeEmbedder, FakeAnswerModel],
     seeded: tuple[Show, FakeEmbedder],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    client, _, _ = api_client
+    client, _, model = api_client
     show, _ = seeded
-    monkeypatch.setenv("MAX_CONTEXT_DISTANCE", "0.25")
+    monkeypatch.setenv("MAX_TRANSCRIPT_CHARS", "1")
     config.get_settings.cache_clear()
-    captured: dict[str, object] = {}
 
-    def spy(*args: object, **kwargs: object) -> AnswerResult:
-        captured.update(kwargs)
-        return AnswerResult(
-            answer="ok",
-            insufficient_context=False,
-            citations=(),
-            cutoff=Cutoff(
-                show_slug=show.slug,
-                season=1,
-                episode=1,
-                timestamp_sec=NOW,
-            ),
-        )
-
-    monkeypatch.setattr("app.api.answer_question", spy)
-    try:
-        response = client.post("/ask", json=ask_payload(show))
-    finally:
-        config.get_settings.cache_clear()
+    response = client.post("/ask", json=ask_payload(show))
 
     assert response.status_code == 200
-    assert captured["max_distance"] == 0.25
+    assert "omitted" in model.calls[0][1]
 
 
 def test_ask_endpoint_provider_failure_returns_503(
@@ -1079,11 +1121,15 @@ def test_ask_insufficient_context_still_counts(
     _delete_usage(db_session, "guest_ip", "testclient")
     _set_limit(monkeypatch, GUEST_DAILY_ASKS="1")
     try:
-        first = client.post("/ask", json=ask_payload(show, timestamp_sec=10.0))
+        first = client.post(
+            "/ask", json=ask_payload(show, episode=0, timestamp_sec=1.0)
+        )
         assert first.status_code == 200
         assert first.json()["insufficient_context"] is True
 
-        second = client.post("/ask", json=ask_payload(show, timestamp_sec=10.0))
+        second = client.post(
+            "/ask", json=ask_payload(show, episode=0, timestamp_sec=1.0)
+        )
         assert second.status_code == 429
         assert second.json()["reason"] == "guest_limit"
     finally:
@@ -1181,7 +1227,7 @@ def test_ask_endpoint_insufficient_context(
     client, _, model = api_client
     show, _ = seeded
 
-    response = client.post("/ask", json=ask_payload(show, timestamp_sec=10.0))
+    response = client.post("/ask", json=ask_payload(show, episode=0, timestamp_sec=1.0))
 
     assert response.status_code == 200
     body = response.json()
@@ -1272,7 +1318,7 @@ def test_ask_endpoint_insufficient_context_with_explicit_model_makes_no_call(
 
     response = client.post(
         "/ask",
-        json=ask_payload(show, timestamp_sec=10.0, model="claude-haiku-5-5"),
+        json=ask_payload(show, episode=0, timestamp_sec=1.0, model="claude-haiku-5-5"),
     )
 
     assert response.status_code == 200
