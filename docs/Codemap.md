@@ -25,6 +25,11 @@ Steps 0a–5 done and verified on 2026-12-14: API serves `/health`, `/shows`, an
     `VoyageEmbedder` (httpx, document/query input types)
   - `app/ingestion.py` — `ingest_episode`, per-episode delete-and-insert
   - `app/ingest.py` — `python -m app.ingest` CLI (`--fake-embedder`)
+  - `app/tvmaze.py` / `app/opensubtitles.py` — show search and subtitle
+    file clients, with fakes for `FAKE_PROVIDERS=1`
+  - `app/library.py` — `add_show`, `ensure_episode` (fetch before answering),
+    `catch_up` (earlier episodes, after the answer), `count_unread`,
+    `set_timing`
   - `app/retrieval.py` — `cutoff_predicate` (show-scoped SQL cutoff),
     `load_transcript` (newest allowed chunks up to a budget) and
     `retrieve_chunks` (vector search); `AllowedChunk`, `RetrievedChunk`
@@ -35,7 +40,8 @@ Steps 0a–5 done and verified on 2026-12-14: API serves `/health`, `/shows`, an
     `advertised_answer_providers` keyed by env key, `fake` under
     `FAKE_PROVIDERS=1`) + `FakeAnswerModel`
   - `app/api.py` — `POST /ask` (optional registry-validated `model`, echoes
-    resolved id), `GET /models`, `GET /shows`, request/response schemas,
+    resolved id), `GET /models`, `GET /shows`,
+    `GET /shows/search`, `POST /shows`, `POST /timing`, request/response schemas,
     provider dependencies (`get_answer_models` resolver; fakes via
     `FAKE_PROVIDERS=1` or test `dependency_overrides`);
     `/ask` enforces daily allowances first
@@ -46,7 +52,8 @@ Steps 0a–5 done and verified on 2026-12-14: API serves `/health`, `/shows`, an
     only), UTC-day helpers, atomic `ask_usage` upsert counters,
     `LimitDecision`
   - `alembic/versions/0001_enable_pgvector.py`,
-    `0002_initial_schema.py`, `0003_auth_usage.py`; `alembic/env.py` uses
+    `0002_initial_schema.py`, `0003_auth_usage.py`,
+    `0004_fetched_subtitles.py`; `alembic/env.py` uses
     `Base.metadata`
   - `live_eval.py` (apps/api root) — opt-in live Voyage + answer-provider
     eval CLI over Harbor Lights (`--model` selects registry id), dry-run
@@ -62,6 +69,8 @@ Steps 0a–5 done and verified on 2026-12-14: API serves `/health`, `/shows`, an
     answer, earlier questions (until reload), Settings with the model picker
   - `src/components/AnswerCard.tsx` — answer text, one strip per cited
     episode, cited lines
+  - `src/components/FindShow.tsx` (search and add a show),
+    `TimingCheck.tsx` (confirm or correct a fetched episode's timing)
   - `src/lib/api.ts` (`fetchShows`/`fetchModels`/`askQuestion`/`fetchMe`,
     `ApiError`, `VITE_API_URL`); `timestamp.ts` (`parseMmSs`/`formatMmSs`
     mirroring the server, `typedTime`, `nudgeTime`); `place.ts` (place in

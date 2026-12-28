@@ -35,4 +35,16 @@ export default function globalSetup(): void {
       { cwd: apiRoot, stdio: 'inherit' },
     )
   }
+
+  // The fetched show must start unfetched, whatever an earlier run left.
+  execFileSync(
+    'uv',
+    [
+      'run',
+      'python',
+      '-c',
+      "from sqlalchemy import delete; from app.db import SessionLocal; from app.models import Show; s = SessionLocal(); s.execute(delete(Show).where(Show.slug == 'tvmaze-0')); s.commit()",
+    ],
+    { cwd: apiRoot, stdio: 'inherit' },
+  )
 }

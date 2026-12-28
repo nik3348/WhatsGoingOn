@@ -2,11 +2,20 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Cookie, Depends, HTTPException, Request
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Cookie,
+    Depends,
+    HTTPException,
+    Query,
+    Request,
+)
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
@@ -27,10 +36,23 @@ from app.auth import COOKIE_NAME, require_trusted_origin, resolve_identity
 from app.config import get_settings
 from app.db import get_db
 from app.embeddings import Embedder, FakeEmbedder, VoyageEmbedder
+from app.library import (
+    FetchTools,
+    NoSubtitlesError,
+    add_show,
+    catch_up,
+    count_unread,
+    ensure_episode,
+    get_fetch_tools,
+    set_timing,
+)
 from app.models import Season, Show
+from app.opensubtitles import DownloadLimitError, SubtitleSourceError
+from app.tvmaze import ShowCatalogue, get_catalogue
 from app.usage import check_and_record, resolve_client_ip, seconds_until_midnight
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 
 class AskRequest(BaseModel):
@@ -58,12 +80,25 @@ class CutoffResponse(BaseModel):
     timestamp_sec: float
 
 
+class TimingResponse(BaseModel):
+    """The last line counted, for the viewer to check against their video."""
+
+    chunk_id: int
+    start_sec: float
+    text: str
+    confirmed: bool
+
+
 class AskResponse(BaseModel):
     answer: str
     insufficient_context: bool
     citations: list[CitationResponse]
     cutoff: CutoffResponse
     model: str
+    timing: TimingResponse | None
+    # Earlier episodes left out: still to fetch, and with no subtitles.
+    earlier_waiting: int
+    earlier_missing: int
 
 
 class ModelSummary(BaseModel):
@@ -75,6 +110,8 @@ class ModelSummary(BaseModel):
 class EpisodeSummary(BaseModel):
     # Numbers only: episode titles can spoil later episodes.
     number: int
+    # False when asking will fetch the subtitles first.
+    ready: bool
 
 
 class SeasonSummary(BaseModel):
@@ -88,12 +125,42 @@ class ShowSummary(BaseModel):
     seasons: list[SeasonSummary]
 
 
+class FoundShowSummary(BaseModel):
+    tvmaze_id: int
+    title: str
+    year: str | None
+
+
+class AddShowRequest(BaseModel):
+    tvmaze_id: int = Field(ge=0)
+
+
+class TimingRequest(BaseModel):
+    chunk_id: int
+    # When the line was heard, if not at the time shown.
+    heard_sec: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+
+
 LIMIT_DETAILS = {
     "guest_limit": "today's free questions are used up",
     "user_limit": "daily limit reached",
     "global_limit": "today's questions are used up",
     "account_disabled": "this account is disabled",
 }
+
+
+FETCH_ERRORS = {
+    "no_subtitles": (404, "no subtitles found for this episode"),
+    "download_limit": (503, "today's subtitle downloads are used up"),
+    "subtitles_unavailable": (503, "subtitle provider unavailable"),
+}
+
+
+def _fetch_error(reason: str) -> JSONResponse:
+    status, detail = FETCH_ERRORS[reason]
+    return JSONResponse(
+        status_code=status, content={"detail": detail, "reason": reason}
+    )
 
 
 def _limit_response(reason: str, retry_after_seconds: int) -> JSONResponse:
@@ -239,9 +306,11 @@ def list_models(
 def ask(
     request: AskRequest,
     http_request: Request,
+    background: BackgroundTasks,
     session: Annotated[Session, Depends(get_db)],
     embedder: Annotated[Embedder, Depends(get_embedder)],
     models: Annotated[_AnswerModelResolver, Depends(get_answer_models)],
+    fetch_tools: Annotated[FetchTools, Depends(get_fetch_tools)],
     session_cookie: Annotated[str | None, Cookie(alias=COOKIE_NAME)] = None,
 ) -> AskResponse | JSONResponse:
     """Answer a question using only chunks allowed by the server cutoff."""
@@ -281,7 +350,10 @@ def ask(
         raise HTTPException(status_code=422, detail="unknown model")
     model_id, model = models.resolve(request.model)
 
+    place = (request.show_slug, request.season, request.episode)
     try:
+        ensure_episode(session, fetch_tools, *place)
+        waiting, missing = count_unread(session, *place)
         result = answer_question(
             session,
             show_slug=request.show_slug,
@@ -292,7 +364,15 @@ def ask(
             embedder=embedder,
             model=model,
             max_transcript_chars=settings.max_transcript_chars,
+            earlier_unread=waiting + missing > 0,
         )
+    except NoSubtitlesError:
+        return _fetch_error("no_subtitles")
+    except DownloadLimitError:
+        return _fetch_error("download_limit")
+    except SubtitleSourceError as exc:
+        logger.warning("fetching subtitles failed: %s", exc)
+        return _fetch_error("subtitles_unavailable")
     except ShowNotFoundError as exc:
         raise HTTPException(status_code=404, detail="show not found") from exc
     except EpisodeNotFoundError as exc:
@@ -301,6 +381,9 @@ def ask(
         raise HTTPException(status_code=503, detail="AI provider unavailable") from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    if waiting + missing:
+        background.add_task(catch_up, fetch_tools, *place)
 
     return AskResponse(
         answer=result.answer,
@@ -323,7 +406,65 @@ def ask(
             timestamp_sec=result.cutoff.timestamp_sec,
         ),
         model=model_id,
+        timing=(
+            TimingResponse(
+                chunk_id=result.timing.chunk_id,
+                start_sec=result.timing.start_sec,
+                text=result.timing.text,
+                confirmed=result.timing.confirmed,
+            )
+            if result.timing
+            else None
+        ),
+        earlier_waiting=waiting,
+        earlier_missing=missing,
     )
+
+
+@router.post("/timing", status_code=204)
+def confirm_timing(
+    request: TimingRequest,
+    http_request: Request,
+    session: Annotated[Session, Depends(get_db)],
+) -> None:
+    """Confirm or correct a fetched episode's subtitle timing."""
+    require_trusted_origin(http_request)
+    if not set_timing(session, request.chunk_id, request.heard_sec):
+        raise HTTPException(status_code=404, detail="line not found")
+
+
+@router.get("/shows/search", response_model=list[FoundShowSummary])
+def search_shows(
+    q: Annotated[str, Query(min_length=1, max_length=100)],
+    catalogue: Annotated[ShowCatalogue, Depends(get_catalogue)],
+) -> list[FoundShowSummary]:
+    """Any show by name: title and year only, as the rest can spoil."""
+    try:
+        found = catalogue.search(q)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail="show search unavailable") from exc
+    return [
+        FoundShowSummary(tvmaze_id=show.tvmaze_id, title=show.title, year=show.year)
+        for show in found
+    ]
+
+
+@router.post("/shows", response_model=ShowSummary)
+def pick_show(
+    request: AddShowRequest,
+    http_request: Request,
+    session: Annotated[Session, Depends(get_db)],
+    catalogue: Annotated[ShowCatalogue, Depends(get_catalogue)],
+) -> ShowSummary:
+    """Add a found show, or refresh its episode list."""
+    require_trusted_origin(http_request)
+    try:
+        details = catalogue.show(request.tvmaze_id)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail="show search unavailable") from exc
+    if details is None:
+        raise HTTPException(status_code=404, detail="show has no episodes to add")
+    return _show_summary(add_show(session, request.tvmaze_id, details))
 
 
 @router.get("/shows", response_model=list[ShowSummary])
@@ -336,22 +477,23 @@ def list_shows(
         .options(selectinload(Show.seasons).selectinload(Season.episodes))
         .order_by(Show.title, Show.slug)
     ).all()
-    return [
-        ShowSummary(
-            slug=show.slug,
-            title=show.title,
-            seasons=[
-                SeasonSummary(
-                    number=season.number,
-                    episodes=[
-                        EpisodeSummary(number=episode.number)
-                        for episode in sorted(
-                            season.episodes, key=lambda item: item.number
-                        )
-                    ],
-                )
-                for season in sorted(show.seasons, key=lambda item: item.number)
-            ],
-        )
-        for show in shows
-    ]
+    return [_show_summary(show) for show in shows]
+
+
+def _show_summary(show: Show) -> ShowSummary:
+    return ShowSummary(
+        slug=show.slug,
+        title=show.title,
+        seasons=[
+            SeasonSummary(
+                number=season.number,
+                episodes=[
+                    EpisodeSummary(
+                        number=episode.number, ready=episode.subtitles == "ready"
+                    )
+                    for episode in sorted(season.episodes, key=lambda item: item.number)
+                ],
+            )
+            for season in sorted(show.seasons, key=lambda item: item.number)
+        ],
+    )

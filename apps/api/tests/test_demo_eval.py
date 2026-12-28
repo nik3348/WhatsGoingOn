@@ -263,7 +263,7 @@ def test_demo_titles_never_exposed_by_shows_endpoint(
         for episode in season["episodes"]
     ]
     assert episodes
-    assert all(set(episode) == {"number"} for episode in episodes)
+    assert all(set(episode) == {"number", "ready"} for episode in episodes)
 
 
 def test_secret_boundary_named_cases(db_session: Session, demo_show: DemoShow) -> None:

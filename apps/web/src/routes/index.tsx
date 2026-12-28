@@ -2,6 +2,8 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { AnswerBody } from '../components/AnswerCard'
+import { FindShow } from '../components/FindShow'
+import { TimingCheck } from '../components/TimingCheck'
 import type {
   AskResponse,
   MeResponse,
@@ -62,6 +64,16 @@ function errorMessage(error: unknown): string {
         default:
           break
       }
+    }
+    switch (error.reason) {
+      case 'no_subtitles':
+        return 'No usable English subtitles were found for this episode, so it can’t be answered yet. It will be checked again tomorrow.'
+      case 'download_limit':
+        return 'Today’s subtitle downloads are used up. Please try this episode again tomorrow.'
+      case 'subtitles_unavailable':
+        return 'The subtitles for this episode could not be fetched. Please try again in a few minutes.'
+      default:
+        break
     }
     if (error.status === 503) {
       return 'The answering service is unavailable right now. Please try again later.'
@@ -155,6 +167,10 @@ function Home() {
     (season) => season.number === place?.season,
   )
 
+  const episodeReady = selectedSeason?.episodes.find(
+    (episode) => episode.number === place?.episode,
+  )?.ready
+
   const time = place?.time ?? ''
   const timeSec = parseMmSs(time)
   // While "10" is still being typed it is unfinished, not wrong.
@@ -183,6 +199,20 @@ function Home() {
     setPlace((prev) => prev && { ...prev, time: value })
   }
 
+  function handleAdded(show: ShowSummary) {
+    setShowsState((prev) => {
+      const others =
+        prev.status === 'ok'
+          ? prev.data.filter((item) => item.slug !== show.slug)
+          : []
+      return {
+        status: 'ok',
+        data: [...others, show].sort((a, b) => a.title.localeCompare(b.title)),
+      }
+    })
+    goTo(show)
+  }
+
   async function ask(text: string) {
     const asked = text.trim()
     if (!ready || asked === '') return
@@ -204,6 +234,12 @@ function Home() {
         ...prev,
       ])
       setQuestion('')
+      if (!episodeReady) {
+        // The list still says this episode needs fetching.
+        fetchShows()
+          .then((data) => setShowsState({ status: 'ok', data }))
+          .catch(() => undefined)
+      }
     } catch (error: unknown) {
       const reason = error instanceof ApiError ? error.reason : null
       setQuestion(asked)
@@ -213,7 +249,7 @@ function Home() {
           ? "Today's free questions are used up. Please come back tomorrow."
           : errorMessage(error),
       )
-      if (error instanceof ApiError && error.status === 404) {
+      if (error instanceof ApiError && error.status === 404 && !reason) {
         void loadShows()
       }
     } finally {
@@ -287,7 +323,7 @@ function Home() {
         </div>
       )}
       {showsState.status === 'ok' && place === null && (
-        <p data-testid="shows-empty">No shows have been added yet.</p>
+        <FindShow open onAdded={handleAdded} />
       )}
 
       {place && selectedShow && selectedSeason && (
@@ -388,6 +424,7 @@ function Home() {
                 {timeError}
               </p>
             )}
+            <FindShow onAdded={handleAdded} />
           </section>
 
           <section
@@ -399,7 +436,11 @@ function Home() {
             {pending !== null && (
               <>
                 <h2>{pending}</h2>
-                <p className="waiting">Going over what you’ve seen so far…</p>
+                <p className="waiting">
+                  {episodeReady
+                    ? 'Going over what you’ve seen so far…'
+                    : 'Getting this episode’s subtitles, then answering…'}
+                </p>
               </>
             )}
             {latest && (
@@ -409,6 +450,10 @@ function Home() {
                 <p className="note" data-testid="cutoff-line">
                   {askedAt(latest.response, shows)}
                 </p>
+                <Unread response={latest.response} />
+                {latest.response.timing && (
+                  <TimingCheck timing={latest.response.timing} />
+                )}
               </div>
             )}
           </section>
@@ -523,6 +568,23 @@ function Home() {
       )}
     </main>
   )
+}
+
+/** Which earlier episodes an answer could not use. */
+function Unread({ response }: { response: AskResponse }) {
+  const { earlier_waiting: waiting, earlier_missing: missing } = response
+  if (waiting + missing === 0) return null
+  return (
+    <p className="note" data-testid="unread">
+      {waiting > 0 &&
+        `This answer leaves out ${episodes(waiting)} I haven’t read yet. I’m reading them now, as far as today’s download limit allows. `}
+      {missing > 0 && `I couldn’t find subtitles for ${episodes(missing)}.`}
+    </p>
+  )
+}
+
+function episodes(count: number): string {
+  return count === 1 ? '1 earlier episode' : `${count} earlier episodes`
 }
 
 /** The server's cutoff in words, so a kept answer still says what it covers. */

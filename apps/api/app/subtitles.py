@@ -84,6 +84,32 @@ def parse_srt(content: str) -> list[ParsedCue]:
     return cues
 
 
+def parse_srt_lenient(content: str) -> list[ParsedCue]:
+    """Parse a downloaded SRT file, dropping bad cues instead of the file.
+
+    Cues are found by their timing lines, not by blank lines: when a blank
+    line is missing, the next cue's dialogue must not join this one, or it
+    would be allowed before it is spoken.
+    """
+    lines = _normalise(content, "SRT").split("\n")
+    starts = [i for i, line in enumerate(lines) if _TIMING_LINE_RE.match(line)]
+    cues: list[ParsedCue] = []
+    for start, end in zip(starts, [*starts, len(lines)][1:], strict=True):
+        body = lines[start + 1 : end]
+        if end < len(lines) and body and body[-1].strip().isdigit():
+            body.pop()
+        text = _clean_cue_text(body)
+        try:
+            start_sec, end_sec = _parse_timing_line(lines[start], "SRT")
+        except SubtitleParseError:
+            continue
+        if text:
+            cues.append(ParsedCue(start_sec=start_sec, end_sec=end_sec, text=text))
+    if not cues:
+        raise SubtitleParseError("SRT content contains no cues")
+    return cues
+
+
 def parse_vtt(content: str) -> list[ParsedCue]:
     """Parse WebVTT content into cues, preserving exact timings.
 

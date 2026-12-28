@@ -22,6 +22,12 @@ never reveal anything from later than that point.
   pinned in root `package.json`). Root is a pnpm workspace (`apps/*`).
 - Ingestion v1: `.srt`/`.vtt` cues only → small gap-based chunks (tunable
   constants, not hardcoded) → embeddings in pgvector.
+- Fetched shows: `GET /shows/search` + `POST /shows` (TVmaze, `app/tvmaze.py`)
+  store episode numbers as `episodes.subtitles = "wanted"`; `/ask` fetches the
+  current episode from OpenSubtitles (`app/opensubtitles.py`), then
+  `app/library.py` `catch_up` fetches earlier ones in the background. Never
+  fetch later episodes. **Single viewer only**: their terms forbid serving
+  stored files to other users, so this must change before the app is public.
 - `data/demo/` — synthetic "Harbor Lights" demo show (invented SRTs,
   S1E1/S1E2/S2E1, one secret per episode) + README with ingest commands.
   `apps/api/tests/test_demo_eval.py` sweeps it for spoiler leakage.
@@ -43,6 +49,12 @@ A chunk is retrievable only within the viewer's show AND iff:
 - `chunks.end_sec` is the **maximum** cue end in the chunk, never merely the
   file-order last cue: overlapping or out-of-order cues must not understate
   it. Ingestion sorts cues by start; the chunker uses the running max end.
+- Fetched files may be cut differently from the viewer's video. Until
+  `episodes.timing_confirmed`, `answer_question` lowers the cutoff by 30 s
+  (`UNCONFIRMED_TIMING_MARGIN_SEC`). `POST /timing` confirms it or moves the
+  episode's chunks; `cues` keep the file's own times.
+- `parse_srt_lenient` (downloads only) splits on timing lines, so a missing
+  blank line cannot pull a later line into an earlier cue.
 - Filter in SQL **before** vector ranking and `LIMIT` — never
   retrieve-then-filter. Both paths (`load_transcript` and `retrieve_chunks`)
   use `cutoff_predicate`; a code path without it is a bug.

@@ -6,6 +6,8 @@ export const GOOGLE_LOGIN_URL = `${API_URL}/auth/google/login`
 /** Episode numbers only: episode titles can spoil later episodes. */
 export interface EpisodeSummary {
   number: number
+  /** False when asking will fetch the subtitles first. */
+  ready: boolean
 }
 
 export interface SeasonSummary {
@@ -17,6 +19,12 @@ export interface ShowSummary {
   slug: string
   title: string
   seasons: Array<SeasonSummary>
+}
+
+export interface FoundShow {
+  tvmaze_id: number
+  title: string
+  year: string | null
 }
 
 export interface ModelSummary {
@@ -51,12 +59,24 @@ export interface Cutoff {
   timestamp_sec: number
 }
 
+/** The last line counted as seen, to check a fetched file's timing. */
+export interface TimingLine {
+  chunk_id: number
+  start_sec: number
+  text: string
+  confirmed: boolean
+}
+
 export interface AskResponse {
   answer: string
   insufficient_context: boolean
   citations: Array<Citation>
   cutoff: Cutoff
   model: string
+  timing: TimingLine | null
+  /** Earlier episodes left out: still to fetch, and without subtitles. */
+  earlier_waiting: number
+  earlier_missing: number
 }
 
 export interface MeResponse {
@@ -115,6 +135,55 @@ export async function fetchShows(
   return (await response.json()) as Array<ShowSummary>
 }
 
+/** GET /shows/search: any show by name, not only added ones. */
+export async function searchShows(
+  query: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<Array<FoundShow>> {
+  const response = await fetchImpl(
+    `${API_URL}/shows/search?q=${encodeURIComponent(query)}`,
+  )
+  await throwIfNotOk(response)
+  return (await response.json()) as Array<FoundShow>
+}
+
+/** POST /shows: add a found show, or refresh its episode list. */
+export async function addShow(
+  tvmazeId: number,
+  fetchImpl: typeof fetch = fetch,
+): Promise<ShowSummary> {
+  const response = await postJson('/shows', { tvmaze_id: tvmazeId }, fetchImpl)
+  return (await response.json()) as ShowSummary
+}
+
+/** POST /timing: confirm a line's time, or say when it was heard. */
+export async function confirmTiming(
+  chunkId: number,
+  heardSec: number | null,
+  fetchImpl: typeof fetch = fetch,
+): Promise<void> {
+  await postJson(
+    '/timing',
+    { chunk_id: chunkId, heard_sec: heardSec },
+    fetchImpl,
+  )
+}
+
+async function postJson(
+  path: string,
+  body: unknown,
+  fetchImpl: typeof fetch,
+): Promise<Response> {
+  const response = await fetchImpl(`${API_URL}${path}`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  await throwIfNotOk(response)
+  return response
+}
+
 /**
  * Picker preselection: the server-flagged default, else the first advertised
  * model (the configured default may not be advertised — e.g. its key is
@@ -138,13 +207,7 @@ export async function askQuestion(
   request: AskRequest,
   fetchImpl: typeof fetch = fetch,
 ): Promise<AskResponse> {
-  const response = await fetchImpl(`${API_URL}/ask`, {
-    method: 'POST',
-    credentials: 'include',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(request),
-  })
-  await throwIfNotOk(response)
+  const response = await postJson('/ask', request, fetchImpl)
   return (await response.json()) as AskResponse
 }
 

@@ -37,6 +37,8 @@ ANSWER_MAX_TOKENS: Final = 512
 
 # Closest older chunks added when the transcript exceeds its budget.
 OLDER_MATCHES: Final = 40
+# Held back while a fetched file may run ahead of the viewer's video.
+UNCONFIRMED_TIMING_MARGIN_SEC: Final = 30.0
 
 INSUFFICIENT_CONTEXT_ANSWER = (
     "I don't have enough information up to this point to answer that yet."
@@ -348,11 +350,22 @@ class Citation:
 
 
 @dataclass(frozen=True, slots=True)
+class TimingLine:
+    """The last line counted as seen, for checking a fetched file's timing."""
+
+    chunk_id: int
+    start_sec: float
+    text: str
+    confirmed: bool
+
+
+@dataclass(frozen=True, slots=True)
 class AnswerResult:
     answer: str
     insufficient_context: bool
     citations: tuple[Citation, ...]
     cutoff: Cutoff
+    timing: TimingLine | None = None
 
 
 def format_timestamp(seconds: float) -> str:
@@ -393,7 +406,7 @@ def build_prompt(
     )
     if not complete:
         cutoff_line += (
-            " Some earlier dialogue is omitted for length; if the answer may be"
+            " Some earlier dialogue is omitted; if the answer may be"
             " there, say you could not find it rather than that it has not"
             " happened."
         )
@@ -443,11 +456,13 @@ def answer_question(
     embedder: Embedder,
     model: AnswerModel,
     max_transcript_chars: int = DEFAULT_MAX_TRANSCRIPT_CHARS,
+    earlier_unread: bool = False,
 ) -> AnswerResult:
     """Answer from the allowed transcript, citing the chunks the model used.
 
     ``max_transcript_chars`` bounds size only; the spoiler cutoff is applied
-    in SQL by ``load_transcript`` and ``retrieve_chunks``.
+    in SQL by ``load_transcript`` and ``retrieve_chunks``. ``earlier_unread``
+    tells the model that earlier episodes are missing from the transcript.
     """
     if not question.strip():
         raise ValueError("question must not be empty")
@@ -455,8 +470,8 @@ def answer_question(
     show = session.scalar(select(Show).where(Show.slug == show_slug.strip()))
     if show is None:
         raise ShowNotFoundError(f"unknown show: {show_slug!r}")
-    episode_id = session.scalar(
-        select(Episode.id)
+    episode_row = session.scalar(
+        select(Episode)
         .join(Season, Episode.season_id == Season.id)
         .where(
             Season.show_id == show.id,
@@ -464,7 +479,7 @@ def answer_question(
             Episode.number == episode,
         )
     )
-    if episode_id is None:
+    if episode_row is None:
         raise EpisodeNotFoundError(f"no S{season}E{episode} for show {show_slug!r}")
 
     cutoff = Cutoff(
@@ -473,12 +488,16 @@ def answer_question(
         episode=episode,
         timestamp_sec=timestamp_sec,
     )
+    # Everything below uses this; it is never later than the viewer's time.
+    seen_sec = timestamp_sec
+    if not episode_row.timing_confirmed:
+        seen_sec = max(timestamp_sec - UNCONFIRMED_TIMING_MARGIN_SEC, 0.0)
     transcript = load_transcript(
         session,
         show_id=show.id,
         season=season,
         episode=episode,
-        timestamp_sec=timestamp_sec,
+        timestamp_sec=seen_sec,
         max_chars=max_transcript_chars,
     )
     if not transcript.chunks:
@@ -489,13 +508,22 @@ def answer_question(
             cutoff=cutoff,
         )
     chunks = transcript.chunks
+    last = chunks[-1]
+    timing = None
+    if show.imdb_id is not None and (last.season, last.episode) == (season, episode):
+        timing = TimingLine(
+            chunk_id=last.id,
+            start_sec=last.start_sec,
+            text=last.text,
+            confirmed=episode_row.timing_confirmed,
+        )
     if not transcript.complete:
         older = retrieve_chunks(
             session,
             show_id=show.id,
             season=season,
             episode=episode,
-            timestamp_sec=timestamp_sec,
+            timestamp_sec=seen_sec,
             query=question,
             embedder=embedder,
             limit=OLDER_MATCHES,
@@ -509,20 +537,20 @@ def answer_question(
         question=question,
         season=season,
         episode=episode,
-        timestamp_sec=timestamp_sec,
+        timestamp_sec=seen_sec,
         chunks=chunks,
-        complete=transcript.complete,
+        complete=transcript.complete and not earlier_unread,
     )
     answer, cited = extract_citations(model.complete(system=system, user=user), chunks)
     # The prompt fixes this sentence, so an exact match is the model refusing.
     refused = answer == INSUFFICIENT_CONTEXT_ANSWER
     # shortcut: for shows over the budget, an older episode's end is only the
     # last excerpt sent; query its real end if the strip needs to be exact.
-    seen_sec: dict[tuple[int, int], float] = {}
+    episode_seen: dict[tuple[int, int], float] = {}
     for chunk in chunks:
         key = (chunk.season, chunk.episode)
-        seen_sec[key] = max(seen_sec.get(key, 0.0), chunk.end_sec)
-    seen_sec[(season, episode)] = timestamp_sec
+        episode_seen[key] = max(episode_seen.get(key, 0.0), chunk.end_sec)
+    episode_seen[(season, episode)] = timestamp_sec
     citations = tuple(
         Citation(
             season=chunk.season,
@@ -530,7 +558,7 @@ def answer_question(
             start_sec=chunk.start_sec,
             end_sec=chunk.end_sec,
             text=chunk.text,
-            episode_seen_sec=seen_sec[(chunk.season, chunk.episode)],
+            episode_seen_sec=episode_seen[(chunk.season, chunk.episode)],
         )
         for chunk in (() if refused else cited)
     )
@@ -539,4 +567,5 @@ def answer_question(
         insufficient_context=refused,
         citations=citations,
         cutoff=cutoff,
+        timing=timing,
     )

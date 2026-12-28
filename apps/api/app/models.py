@@ -10,6 +10,7 @@ from datetime import date, datetime
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     CheckConstraint,
     Date,
     DateTime,
@@ -21,6 +22,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     func,
+    true,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -37,6 +39,8 @@ class Show(Base):
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     slug: Mapped[str] = mapped_column(String(120), unique=True)
     title: Mapped[str] = mapped_column(String(300))
+    # Set for shows whose subtitles the app fetches itself.
+    imdb_id: Mapped[int | None] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
@@ -70,6 +74,10 @@ class Episode(Base):
     __table_args__ = (
         UniqueConstraint("season_id", "number", name="uq_episodes_season_id_number"),
         CheckConstraint("number >= 0", name="ck_episodes_number_non_negative"),
+        CheckConstraint(
+            "subtitles IN ('ready', 'wanted', 'missing')",
+            name="ck_episodes_subtitles",
+        ),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
@@ -78,6 +86,14 @@ class Episode(Base):
     )
     number: Mapped[int] = mapped_column(Integer)
     title: Mapped[str | None] = mapped_column(String(300))
+    # "wanted" until fetched; "missing" when no usable file was found.
+    subtitles: Mapped[str] = mapped_column(String(16), server_default="ready")
+    subtitles_checked_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True)
+    )
+    runtime_min: Mapped[int | None] = mapped_column(Integer)
+    # False while a fetched file may not match the viewer's video.
+    timing_confirmed: Mapped[bool] = mapped_column(Boolean, server_default=true())
 
     season: Mapped[Season] = relationship(back_populates="episodes")
     cues: Mapped[list["Cue"]] = relationship(

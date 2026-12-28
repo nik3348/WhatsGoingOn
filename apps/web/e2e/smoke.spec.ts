@@ -95,3 +95,35 @@ test('one-tap questions ask at once and earlier ones stay', async ({
     'What is going on here?',
   )
 })
+
+test('any show can be found, asked about and its timing checked', async ({
+  page,
+}) => {
+  await openReady(page)
+  await page.getByTestId('find-show').click()
+  await page.getByTestId('find-input').fill('fetched demo')
+  await page.getByTestId('find-input').press('Enter')
+  await page.getByRole('button', { name: /Fetched Demo Show/ }).click()
+  await expect(page.getByTestId('show-select')).toHaveValue('tvmaze-0')
+
+  await page.getByTestId('episode-select').selectOption('2')
+  await page.getByTestId('timestamp-input').fill('10:00')
+  await page.getByTestId('question-input').fill(QUESTION)
+  await page.getByTestId('ask-submit').click()
+
+  await expect(page.getByTestId('answer-text')).toContainText('Fake answer')
+  await expect(page.getByTestId('unread')).toContainText('1 earlier episode')
+  await expect(page.getByTestId('timing-check')).toContainText('09:00')
+  await expect(page.getByTestId('timing-check')).toContainText(
+    'It was the lighthouse keeper.',
+  )
+  await page.getByTestId('timing-input').pressSequentially('905')
+  await page.getByRole('button', { name: 'Fix timing' }).click()
+  await expect(page.getByTestId('timing-saved')).toBeVisible()
+
+  await page.getByTestId('question-input').fill(QUESTION)
+  await page.getByTestId('ask-submit').click()
+  await expect(page.getByTestId('timing-check')).toContainText('Timing off?')
+  await expect(page.getByTestId('timing-check')).toContainText('09:05')
+  await expect(page.getByTestId('unread')).toHaveCount(0)
+})

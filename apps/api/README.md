@@ -147,3 +147,14 @@ could then forge the header and reset their guest allowance at will.
     uv run alembic upgrade head
     uv run alembic check           # models vs live schema drift
     uv run alembic downgrade -1
+
+## Fetched shows
+
+Set the three `OPENSUBTITLES_*` values in the root `.env` and restart the API.
+A viewer can then find any show; asking about an episode downloads its
+subtitles first, and earlier episodes follow in the background. A free account
+allows 20 downloads a day; catching up stops with 3 left and resumes at the
+next question. Keep the app private: the provider's terms do not allow serving
+downloaded files to other users.
+
+Design: `docs/superpowers/specs/2026-12-28-fetch-subtitles-design.md`.

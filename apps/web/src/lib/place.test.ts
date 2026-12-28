@@ -7,8 +7,14 @@ const SHOWS = [
     slug: 'harbor',
     title: 'Harbor',
     seasons: [
-      { number: 1, episodes: [{ number: 1 }, { number: 2 }] },
-      { number: 2, episodes: [{ number: 1 }] },
+      {
+        number: 1,
+        episodes: [
+          { number: 1, ready: true },
+          { number: 2, ready: true },
+        ],
+      },
+      { number: 2, episodes: [{ number: 1, ready: true }] },
     ],
   },
 ]

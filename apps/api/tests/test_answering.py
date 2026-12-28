@@ -1531,9 +1531,12 @@ def test_shows_endpoint_lists_seasons_and_episodes(
     entry = shows[show.slug]
     assert entry["title"] == "Picker Show"
     assert [season["number"] for season in entry["seasons"]] == [1, 2]
-    assert entry["seasons"][0]["episodes"] == [{"number": 1}, {"number": 2}]
+    assert entry["seasons"][0]["episodes"] == [
+        {"number": 1, "ready": True},
+        {"number": 2, "ready": True},
+    ]
     # Episode titles can spoil later episodes, so they are not exposed.
     assert "Pilot" not in response.text
     for season in entry["seasons"]:
         for episode in season["episodes"]:
-            assert set(episode) == {"number"}
+            assert set(episode) == {"number", "ready"}
