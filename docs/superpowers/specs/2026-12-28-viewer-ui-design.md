@@ -1,6 +1,7 @@
 # Viewer UI Design
 
-Status: approved 2026-12-28 (from a mockup, in conversation).
+Status: approved 2026-12-28 from a mockup; implemented 2026-12-28
+(commits `c8a2d61`..`d698757`).
 
 ## Why
 
@@ -21,6 +22,9 @@ was a stacked form that made them set their place again for every question.
 - **Sources:** one strip per cited episode with the cited moments marked. The
   current episode's strip ends in a hatched "Not seen yet" part. Cited lines
   are listed below, folded when there are more than two.
+- **Formatting:** the prompt allows bullets and bold names; the page renders
+  those two and treats everything else as text. Sources from more than two
+  episodes start folded.
 - **API:** each citation gains `text` and `episode_seen_sec` (how far into
   that episode the viewer has seen, for scale). Both come from chunks that
   already passed the cutoff.

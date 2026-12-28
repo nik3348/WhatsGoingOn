@@ -13,6 +13,7 @@ of retro-ticking its checkboxes, which stay frozen as written.
 | Model picker: DeepSeek Flash default, viewer-selectable answers | `specs/2026-12-16-model-picker-design.md` | `plans/2026-12-16-model-picker.md` | Implemented 2026-12-16, commit `2b9cd1b` (docs; feature + review-fix commits on `feature/model-picker`, see git log) |
 | Production readiness roadmap (items 1–8) | `specs/2026-12-17-production-readiness-design.md` | Item 1: `plans/2026-12-17-real-provider-validation.md` | Spec approved 2026-12-17; item 1 implemented 2026-12-17 (commits `19516a8`..`2456313`; live eval 10/10, threshold 0.55); items 2–8 planned as each starts |
 | Transcript context: answer from the whole allowed transcript | `specs/2026-12-28-transcript-context-design.md` | `plans/2026-12-28-transcript-context.md` | Implemented 2026-12-28, commits `e1c0f43`..`4e2ae02`; live eval 11/11. Removes item 1's threshold |
+| Viewer UI: place sentence, one-tap questions, cited lines | `specs/2026-12-28-viewer-ui-design.md` | `plans/2026-12-28-viewer-ui.md` | Implemented 2026-12-28, commits `c8a2d61`..`d698757` |
 
 Steps 0–5 (schema, ingestion, retrieval, `/ask`, web UI, demo eval)
 predate this index; their standing spec is `AGENTS.md` plus the test
