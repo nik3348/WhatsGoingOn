@@ -2,6 +2,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { AnswerBody } from '../components/AnswerCard'
+import { AskBar } from '../components/AskBar'
 import { ChangePanel, PlacePicker } from '../components/ChangePlace'
 import { TimingCheck } from '../components/TimingCheck'
 import type {
@@ -22,7 +23,7 @@ import {
 } from '../lib/api'
 import type { Place } from '../lib/place'
 import { restorePlace, savePlace } from '../lib/place'
-import { formatMmSs, nudgeTime, parseMmSs, typedTime } from '../lib/timestamp'
+import { formatMmSs, parseMmSs } from '../lib/timestamp'
 
 export const Route = createFileRoute('/')({ component: Home })
 
@@ -36,18 +37,6 @@ interface Entry {
   question: string
   response: AskResponse
 }
-
-const MAX_QUESTION_LENGTH = 500
-const NUDGES = [
-  { label: '\u22121 min', deltaSec: -60 },
-  { label: '+1 min', deltaSec: 60 },
-  { label: '+5 min', deltaSec: 300 },
-]
-const STARTERS = [
-  'What is going on here?',
-  'Who are these people?',
-  'Catch me up on the story so far',
-]
 
 function errorMessage(error: unknown): string {
   if (error instanceof ApiError) {
@@ -97,7 +86,6 @@ function Home() {
   const [modelId, setModelId] = useState<string | null>(null)
   const [place, setPlace] = useState<Place | null>(null)
   const [changing, setChanging] = useState(false)
-  const [timeLeft, setTimeLeft] = useState(false)
   const [question, setQuestion] = useState('')
   const [pending, setPending] = useState<string | null>(null)
   // Newest first; kept until reload.
@@ -172,13 +160,7 @@ function Home() {
     (episode) => episode.number === place?.episode,
   )?.ready
 
-  const time = place?.time ?? ''
-  const timeSec = parseMmSs(time)
-  // While "10" is still being typed it is unfinished, not wrong.
-  const timeError =
-    time !== '' && timeSec === null && (time.includes(':') || timeLeft)
-      ? 'Enter the time as minutes and seconds, for example 10:30.'
-      : null
+  const timeSec = place && parseMmSs(place.time)
   const ready = place !== null && timeSec !== null && pending === null
 
   /** Move to another episode. Keeping the time could reveal that episode. */
@@ -270,7 +252,6 @@ function Home() {
 
   const latest = pending === null ? entries.at(0) : undefined
   const earlier = pending === null ? entries.slice(1) : entries
-  const started = pending !== null || entries.length > 0
 
   return (
     <main>
@@ -329,10 +310,7 @@ function Home() {
 
       {place && selectedShow && selectedSeason && (
         <>
-          <section
-            aria-label="Where you are"
-            className={started ? 'place place-compact' : 'place'}
-          >
+          <section aria-label="Where you are">
             <p className="place-line" data-testid="place-line">
               <span className="place-title">{selectedShow.title}</span>
               <span className="place-episode">
@@ -355,49 +333,6 @@ function Home() {
                 onAdded={handleAdded}
                 onClose={() => setChanging(false)}
               />
-            )}
-            <p className="sentence">
-              <input
-                aria-label="Time in the episode"
-                data-testid="timestamp-input"
-                type="text"
-                inputMode="numeric"
-                autoComplete="off"
-                placeholder="mm:ss"
-                value={time}
-                onChange={(event) => {
-                  setTimeLeft(false)
-                  setTime(typedTime(event.target.value))
-                }}
-                onBlur={() => setTimeLeft(true)}
-                aria-invalid={timeError !== null}
-                aria-describedby={timeError ? 'time-error' : undefined}
-              />
-            </p>
-            <div className="nudges">
-              {NUDGES.map(({ label, deltaSec }) => {
-                const moved = nudgeTime(time, deltaSec)
-                return (
-                  <button
-                    key={label}
-                    type="button"
-                    className="quiet"
-                    disabled={moved === null}
-                    onClick={() => moved !== null && setTime(moved)}
-                  >
-                    {label}
-                  </button>
-                )
-              })}
-            </div>
-            {timeError && (
-              <p
-                id="time-error"
-                data-testid="timestamp-error"
-                className="error-text"
-              >
-                {timeError}
-              </p>
             )}
           </section>
 
@@ -431,77 +366,6 @@ function Home() {
               </div>
             )}
           </section>
-
-          <form
-            onSubmit={(event) => {
-              event.preventDefault()
-              void ask(question)
-            }}
-          >
-            <textarea
-              aria-label="Your question"
-              data-testid="question-input"
-              rows={started ? 2 : 3}
-              maxLength={MAX_QUESTION_LENGTH}
-              value={question}
-              enterKeyHint="send"
-              onChange={(event) => setQuestion(event.target.value)}
-              onKeyDown={(event) => {
-                if (
-                  event.key === 'Enter' &&
-                  !event.shiftKey &&
-                  !event.nativeEvent.isComposing
-                ) {
-                  event.preventDefault()
-                  void ask(question)
-                }
-              }}
-              placeholder={
-                timeSec === null
-                  ? 'Set the time above, then ask'
-                  : `Ask about anything up to ${formatMmSs(timeSec)}`
-              }
-            />
-            <button
-              type="submit"
-              className="primary"
-              data-testid="ask-submit"
-              disabled={!ready || question.trim() === ''}
-            >
-              {pending === null ? 'Ask' : 'Asking…'}
-            </button>
-          </form>
-
-          {submitError !== null && (
-            <p data-testid="form-error" role="alert" className="error-text">
-              {submitError}
-            </p>
-          )}
-          {limitReason === 'guest_limit' && me?.sign_in_available && (
-            <p>
-              <a data-testid="sign-in-link-limit" href={GOOGLE_LOGIN_URL}>
-                Sign in with Google
-              </a>{' '}
-              for more questions.
-            </p>
-          )}
-
-          {!started && (
-            <section className="starters" aria-labelledby="starters-title">
-              <h2 id="starters-title">Or start with one of these</h2>
-              {STARTERS.map((starter) => (
-                <button
-                  key={starter}
-                  type="button"
-                  className="quiet"
-                  disabled={!ready}
-                  onClick={() => void ask(starter)}
-                >
-                  {starter}
-                </button>
-              ))}
-            </section>
-          )}
 
           {earlier.length > 0 && (
             <details className="earlier" data-testid="earlier">
@@ -538,6 +402,19 @@ function Home() {
               </select>
             </details>
           )}
+
+          <AskBar
+            time={place.time}
+            onTimeChange={setTime}
+            question={question}
+            onQuestionChange={setQuestion}
+            pending={pending !== null}
+            onAsk={(text) => void ask(text)}
+            error={submitError}
+            showSignIn={
+              limitReason === 'guest_limit' && me?.sign_in_available === true
+            }
+          />
         </>
       )}
     </main>

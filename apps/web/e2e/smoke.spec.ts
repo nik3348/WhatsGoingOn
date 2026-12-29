@@ -91,7 +91,7 @@ test('one-tap questions ask at once and earlier ones stay', async ({
   page,
 }) => {
   await openReady(page)
-  const starter = page.getByRole('button', { name: 'What is going on here?' })
+  const starter = page.getByRole('button', { name: 'What’s going on?' })
   await expect(starter).toBeDisabled()
   await page.getByTestId('timestamp-input').fill('10:00')
   await starter.click()
@@ -198,4 +198,51 @@ test('with no shows yet, the search is on the page', async ({ page }) => {
   await page.getByRole('button', { name: /Fetched Demo Show/ }).click()
   await page.getByRole('button', { name: 'Episode 1', exact: true }).click()
   await expect(page.getByTestId('place-line')).toContainText('S1 E1')
+})
+
+test('time and question stay on a small screen', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 })
+  await openReady(page)
+  await page.getByTestId('timestamp-input').fill('10:00')
+  await page.getByRole('button', { name: 'Who are they?' }).click()
+  await expect(page.getByTestId('answer-text')).toBeVisible()
+  await page.getByTestId('citations').locator('summary').first().click()
+
+  for (const top of [0, 100_000]) {
+    await page.evaluate((y) => window.scrollTo(0, y), top)
+    for (const id of ['timestamp-input', 'question-input', 'ask-submit'])
+      await expect(page.getByTestId(id)).toBeInViewport({ ratio: 1 })
+  }
+  await expect(page.getByRole('button', { name: 'Catch up' })).toBeEnabled()
+
+  // Tapping the question box must not move the answer being read.
+  await page.evaluate(() => {
+    if (document.activeElement instanceof HTMLElement)
+      document.activeElement.blur()
+    window.scrollTo(0, 20)
+  })
+  await page.getByTestId('question-input').focus()
+  expect(await page.evaluate(() => window.scrollY)).toBe(20)
+
+  // Focused content must not end up behind the bar.
+  await page.getByTestId('model-select').evaluate((select) => {
+    select.closest('details')?.setAttribute('open', '')
+  })
+  await page.evaluate(() => window.scrollTo(0, 0))
+  await page.getByTestId('model-select').focus()
+  const bar = await page.getByTestId('ask-bar').boundingBox()
+  const select = await page.getByTestId('model-select').boundingBox()
+  expect((select?.y ?? 0) + (select?.height ?? 0)).toBeLessThanOrEqual(
+    bar?.y ?? 0,
+  )
+
+  await page.getByTestId('place-line').evaluate((line) => {
+    const title = line.querySelector('.place-title')
+    if (title) title.textContent = 'A Very Long Show Title '.repeat(6)
+  })
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(320)
+  await page.evaluate(() => window.scrollTo(0, 0))
+  await expect(page.getByTestId('change-place')).toBeInViewport({ ratio: 1 })
 })

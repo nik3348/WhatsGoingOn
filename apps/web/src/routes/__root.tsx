@@ -10,7 +10,9 @@ export const Route = createRootRoute({
       },
       {
         name: 'viewport',
-        content: 'width=device-width, initial-scale=1',
+        // Android then resizes the page for its keyboard; iPhones ignore it.
+        content:
+          'width=device-width, initial-scale=1, interactive-widget=resizes-content',
       },
       {
         name: 'theme-color',

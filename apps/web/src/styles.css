@@ -28,10 +28,19 @@ body {
     sans-serif;
 }
 
+/* Keeps focused items clear of the ask bar. Set on the page itself, it would
+   also move the page when something in the bar gets the focus. */
+main > :not(.ask-bar) :is(a, button, input, select, summary) {
+  scroll-margin-bottom: 14rem;
+}
+
 main {
+  display: flex;
+  flex-direction: column;
   width: min(38rem, 100% - 2.5rem);
+  min-height: 100dvh;
   margin: 0 auto;
-  padding: 1.25rem 0 3rem;
+  padding-top: 1.25rem;
 }
 
 p,
@@ -126,113 +135,99 @@ button:disabled {
   color: var(--alert);
 }
 
-/* Where you are */
+/* Asking */
 
-.sentence {
-  font-size: 1.625rem;
-  font-weight: 700;
-  line-height: 1.7;
-}
-
-.sentence select,
-.sentence input {
-  max-width: 100%;
-  padding: 0 0.125rem;
-  border: 0;
-  border-bottom: 2px solid var(--soft);
-  border-radius: 0;
-  background: none;
-  font-weight: 700;
-  field-sizing: content;
-}
-
-.sentence select {
-  appearance: none;
-  cursor: pointer;
-  text-overflow: ellipsis;
-}
-
-.sentence option {
+.ask-bar {
+  position: sticky;
+  bottom: var(--keyboard, 0px);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.5rem;
+  margin: auto -1.25rem 0;
+  padding: 0.75rem 1.25rem;
+  border-radius: 0.75rem 0.75rem 0 0;
   background: var(--deep);
-  font-weight: 400;
 }
 
-.sentence input {
-  width: 4.5em;
-  min-width: 3.25em;
-  border-color: var(--subtitle);
+.time-row {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.time-row input {
+  flex: 1 1 4.5rem;
+  width: 4.5rem;
+  min-width: 0;
+  min-height: 2.75rem;
+  padding: 0 0.25rem;
+  border: 0;
+  border-bottom: 2px solid var(--subtitle);
+  background: none;
   color: var(--subtitle);
+  font-size: 1.25rem;
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
 
-@supports (field-sizing: content) {
-  .sentence input {
-    width: auto;
-  }
-}
-
-.sentence input::placeholder {
+.time-row input::placeholder {
   color: var(--subtitle);
   opacity: 0.75;
 }
 
-.nudges {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  margin-top: 0.875rem;
+.time-row button {
+  padding-inline: 0.5rem;
+  white-space: nowrap;
 }
 
-.place .error-text {
-  margin-top: 0.75rem;
-}
-
-.place-compact {
-  padding: 0.75rem 1rem 0.875rem;
-  border-radius: 0.75rem;
-  background: var(--deep);
-}
-
-.place-compact .sentence {
-  font-size: 1.125rem;
-}
-
-/* Asking */
-
-form {
-  display: grid;
-  gap: 0.625rem;
-  margin: 1.75rem 0 1rem;
-}
-
-textarea {
-  width: 100%;
-  padding: 0.875rem 1rem;
-  border: 1px solid var(--soft);
-  border-radius: 0.75rem;
-  background: var(--deep);
-  resize: vertical;
-}
-
-textarea::placeholder {
-  color: var(--soft);
-  opacity: 1;
+@media (max-width: 22rem) {
+  .time-row .unit {
+    display: none;
+  }
 }
 
 .starters {
-  display: grid;
+  display: flex;
   gap: 0.5rem;
-  margin-top: 1.5rem;
-}
-
-.starters h2 {
-  color: var(--soft);
-  font-size: 1rem;
-  font-weight: 400;
+  overflow-x: auto;
+  /* Room for the focus ring inside the scrolling row. */
+  margin: -0.375rem;
+  padding: 0.375rem;
+  scrollbar-width: none;
 }
 
 .starters button {
-  text-align: left;
+  flex-shrink: 0;
+}
+
+/* An open keyboard leaves little room; keep some for the answer. */
+@media (max-height: 22rem) {
+  .starters {
+    display: none;
+  }
+}
+
+.ask-bar form {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.5rem;
+}
+
+.ask-bar textarea {
+  flex: 1;
+  min-width: 0;
+  min-height: 3rem;
+  max-height: 9rem;
+  padding: 0.625rem 0.75rem;
+  border: 1px solid var(--soft);
+  border-radius: 0.5rem;
+  background: var(--room);
+  field-sizing: content;
+  resize: none;
+}
+
+.ask-bar textarea::placeholder {
+  color: var(--soft);
+  opacity: 1;
 }
 
 /* Answers */
@@ -362,7 +357,7 @@ summary {
 }
 
 .settings {
-  margin-top: 2.5rem;
+  margin: 1.5rem 0;
   color: var(--soft);
 }
 
