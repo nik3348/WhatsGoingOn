@@ -203,5 +203,5 @@ S0E1: sum-old
 - [ ] **Step 1: Update the docs.** AGENTS.md: summaries follow the invariant through `load_summaries`; `/ask` at 0 seconds does not fetch the current episode; summaries are model calls outside the daily limits. Codemap: `app/summaries.py` and migration 0005. README index: commits and status.
 - [ ] **Step 2: Commit:** `docs: record the recap`
 - [ ] **Step 3: One fresh reviewer** over the whole branch, with the `spoiler-guard` checklist. Fix findings test-first.
-- [ ] **Step 4: With the owner's approval,** merge, then restart the API service (`wgo-api`), because it does not reload code by itself.
+- [ ] **Step 4: With the owner's approval,** merge; then migrate the live database while nothing is downloading (`PGOPTIONS='-c lock_timeout=5s' uv run alembic upgrade head`); then restart the API service (`wgo-api`). The order matters: the new code fails on the old schema, but the old code works on the new one.
 - [ ] **Step 5: With the owner's approval, because these are paid calls:** run `uv run python -m live_eval --run`, since the answer prompt changed. Then tap the button on Emily in Paris S6E1, wait for the summaries, and tap again. Check that the second answer covers early seasons, says nothing about season 6, and never says what will matter.

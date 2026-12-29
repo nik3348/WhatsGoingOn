@@ -91,7 +91,8 @@ def test_only_earlier_episodes_are_summarised(
         (2, 1): None,
         (2, 2): None,
     }
-    newest, oldest = (user for _, user in model.calls)
+    # Oldest first: those are the ones that no longer fit in a prompt.
+    oldest, newest = (user for _, user in model.calls)
     assert "line-s1e2" in newest
     assert "line-s1e1" not in newest
     assert "line-s1e1" in oldest
@@ -118,22 +119,63 @@ def test_a_failure_keeps_finished_summaries(
 ) -> None:
     run(show, FailsAfter(1))
     summaries = stored(db_session, show)
-    assert summaries[(1, 2)] == "Summary."
-    assert summaries[(1, 1)] is None
+    assert summaries[(1, 1)] == "Summary."
+    assert summaries[(1, 2)] is None
 
     run(show, FakeAnswerModel(answer="Later."))
     summaries = stored(db_session, show)
-    assert summaries[(1, 2)] == "Summary."
-    assert summaries[(1, 1)] == "Later."
+    assert summaries[(1, 1)] == "Summary."
+    assert summaries[(1, 2)] == "Later."
 
 
-def test_replacing_subtitles_drops_the_summary(
+class Refuses(FakeAnswerModel):
+    """Never manages the episodes that contain ``line``."""
+
+    def __init__(self, line: str) -> None:
+        super().__init__(answer="Summary.")
+        self.line = line
+
+    def complete(self, *, system: str, user: str) -> str:
+        super().complete(system=system, user=user)
+        if self.line in user:
+            raise RuntimeError("refused")
+        return self.answer
+
+
+def test_one_impossible_episode_does_not_block_the_others(
     show: Show,
     db_session: Session,  # noqa: F811
 ) -> None:
-    run(show, FakeAnswerModel())
+    run(show, Refuses("line-s1e1"))
+    summaries = stored(db_session, show)
+    assert summaries[(1, 1)] is None
+    assert summaries[(1, 2)] == "Summary."
+
+
+def test_an_outage_stops_after_a_few_calls(
+    show: Show,
+    db_session: Session,  # noqa: F811
+) -> None:
+    for episode in range(3, 10):
+        add_chunk(
+            db_session,
+            show=show,
+            season=1,
+            episode=episode,
+            start_sec=0.0,
+            end_sec=5.0,
+            text="line",
+            embedder=FakeEmbedder(),
+        )
+    db_session.commit()
+    model = Refuses("line")
+    run(show, model)
+    assert len(model.calls) == 3
+
+
+def reingest(session: Session, show: Show) -> None:
     ingest_episode(
-        db_session,
+        session,
         [ParsedCue(start_sec=0.0, end_sec=5.0, text="new line")],
         show_slug=show.slug,
         show_title=show.title,
@@ -141,7 +183,47 @@ def test_replacing_subtitles_drops_the_summary(
         episode=1,
         embedder=FakeEmbedder(),
     )
+    session.commit()
+
+
+def test_a_summary_of_replaced_subtitles_is_not_saved(
+    show: Show,
+    db_session: Session,  # noqa: F811
+) -> None:
+    class ReplacedMeanwhile(FakeAnswerModel):
+        def complete(self, *, system: str, user: str) -> str:
+            if not self.calls:
+                reingest(db_session, show)
+            return super().complete(system=system, user=user)
+
+    run(show, ReplacedMeanwhile())
+    assert stored(db_session, show)[(1, 1)] is None
+
+
+def test_replacing_drops_a_summary_this_session_has_not_seen(
+    show: Show,
+    db_session: Session,  # noqa: F811
+) -> None:
+    row = db_session.scalar(
+        select(Episode)
+        .join(Season)
+        .where(Season.show_id == show.id, Season.number == 1, Episode.number == 1)
+    )
+    assert row is not None
+    assert row.summary is None
     db_session.commit()
+    run(show, FakeAnswerModel())
+
+    reingest(db_session, show)
+    assert stored(db_session, show)[(1, 1)] is None
+
+
+def test_replacing_subtitles_drops_the_summary(
+    show: Show,
+    db_session: Session,  # noqa: F811
+) -> None:
+    run(show, FakeAnswerModel())
+    reingest(db_session, show)
     summaries = stored(db_session, show)
     assert summaries[(1, 1)] is None
     assert summaries[(1, 2)] is not None

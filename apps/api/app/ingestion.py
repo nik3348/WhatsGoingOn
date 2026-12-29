@@ -18,7 +18,7 @@ import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
 from app.chunking import DEFAULT_CHUNKING_CONFIG, ChunkingConfig, chunk_cues
@@ -131,9 +131,13 @@ def ingest_episode(
             episode_row.title = clean_episode_title
 
         # Replace this episode only; other episodes and shows are untouched.
+        # An explicit UPDATE, first: it also clears a summary this session has
+        # not seen, and locks the episode against one being saved.
+        session.execute(
+            update(Episode).where(Episode.id == episode_row.id).values(summary=None)
+        )
         session.execute(delete(Chunk).where(Chunk.episode_id == episode_row.id))
         session.execute(delete(Cue).where(Cue.episode_id == episode_row.id))
-        episode_row.summary = None
 
         session.add_all(
             Cue(
