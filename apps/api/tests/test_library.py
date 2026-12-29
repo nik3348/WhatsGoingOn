@@ -210,6 +210,7 @@ class World:
         self.show = show
         self.source = FakeSubtitleSource()
         self.model = FakeAnswerModel(answer="Answer. [1]")
+        self.summariser = FakeAnswerModel(answer="Summary.")
 
     def ask(self, season: int, episode: int, sec: float) -> httpx.Response:
         return self.client.post(
@@ -251,7 +252,7 @@ def world(monkeypatch: pytest.MonkeyPatch) -> Iterator[World]:
         overrides = fastapi_app.dependency_overrides
         overrides[get_embedder] = FakeEmbedder
         overrides[get_fetch_tools] = lambda: FetchTools(
-            lambda: world.source, FakeEmbedder
+            lambda: world.source, FakeEmbedder, lambda: world.summariser
         )
         overrides[get_answer_models] = lambda: _test_resolver(
             {"deepseek-flash": world.model}
@@ -347,7 +348,11 @@ def test_unusable_files_count_as_missing(world: World, srt: str) -> None:
 def test_missing_earlier_episode_does_not_block_an_answer(world: World) -> None:
     world.ask(1, 2, 600)
     row = world.session.scalar(
-        select(Episode).join(Season).where(Season.show_id == world.show.id).limit(1)
+        select(Episode)
+        .join(Season)
+        .where(Season.show_id == world.show.id)
+        .order_by(Season.number, Episode.number)
+        .limit(1)
     )
     assert row is not None
     row.subtitles = "missing"

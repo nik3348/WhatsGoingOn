@@ -94,6 +94,8 @@ class Episode(Base):
     runtime_min: Mapped[int | None] = mapped_column(Integer)
     # False while a fetched file may not match the viewer's video.
     timing_confirmed: Mapped[bool] = mapped_column(Boolean, server_default=true())
+    # Written from this episode alone, only for shows too long to send whole.
+    summary: Mapped[str | None] = mapped_column(Text)
 
     season: Mapped[Season] = relationship(back_populates="episodes")
     cues: Mapped[list["Cue"]] = relationship(

@@ -133,6 +133,7 @@ def ingest_episode(
         # Replace this episode only; other episodes and shows are untouched.
         session.execute(delete(Chunk).where(Chunk.episode_id == episode_row.id))
         session.execute(delete(Cue).where(Cue.episode_id == episode_row.id))
+        episode_row.summary = None
 
         session.add_all(
             Cue(

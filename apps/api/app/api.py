@@ -48,6 +48,7 @@ from app.library import (
 )
 from app.models import Season, Show
 from app.opensubtitles import DownloadLimitError, SubtitleSourceError
+from app.summaries import summarise_earlier
 from app.tvmaze import ShowCatalogue, get_catalogue
 from app.usage import check_and_record, resolve_client_ip, seconds_until_midnight
 
@@ -384,6 +385,13 @@ def ask(
 
     if waiting + missing:
         background.add_task(catch_up, fetch_tools, *place)
+    background.add_task(
+        summarise_earlier,
+        fetch_tools,
+        *place,
+        request.timestamp_sec,
+        settings.max_transcript_chars,
+    )
 
     return AskResponse(
         answer=result.answer,

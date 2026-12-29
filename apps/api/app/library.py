@@ -18,6 +18,7 @@ from typing import Final
 from sqlalchemy import Select, and_, func, or_, select, update
 from sqlalchemy.orm import Session
 
+from app.answering import AnswerModel, create_answer_model
 from app.config import get_settings
 from app.db import SessionLocal
 from app.embeddings import Embedder, FakeEmbedder, VoyageEmbedder
@@ -49,12 +50,18 @@ class FetchTools:
 
     open_source: Callable[[], SubtitleSource]
     open_embedder: Callable[[], Embedder]
+    open_summariser: Callable[[], AnswerModel]
 
 
 def get_fetch_tools() -> FetchTools:
-    if get_settings().fake_providers:
-        return FetchTools(FakeSubtitleSource, FakeEmbedder)
-    return FetchTools(OpenSubtitlesClient, VoyageEmbedder)
+    settings = get_settings()
+
+    def open_summariser() -> AnswerModel:
+        return create_answer_model(settings.answer_model, fake=settings.fake_providers)
+
+    if settings.fake_providers:
+        return FetchTools(FakeSubtitleSource, FakeEmbedder, open_summariser)
+    return FetchTools(OpenSubtitlesClient, VoyageEmbedder, open_summariser)
 
 
 def add_show(session: Session, tvmaze_id: int, details: ShowDetails) -> Show:
@@ -122,7 +129,7 @@ def catch_up(tools: FetchTools, show_slug: str, season: int, episode: int) -> No
     try:
         with SessionLocal() as session:
             rows = session.scalars(
-                _earlier_episodes(show_slug, season, episode)
+                earlier_episodes(show_slug, season, episode)
                 .where(Episode.subtitles != "ready")
                 .order_by(Season.number.desc(), Episode.number.desc())
             ).all()
@@ -153,7 +160,7 @@ def count_unread(
     """How many earlier episodes are (still to fetch, without subtitles)."""
     states = [
         row.subtitles
-        for row in session.scalars(_earlier_episodes(show_slug, season, episode))
+        for row in session.scalars(earlier_episodes(show_slug, season, episode))
     ]
     return states.count("wanted"), states.count("missing")
 
@@ -208,7 +215,7 @@ def _is_due(row: Episode) -> bool:
     )
 
 
-def _earlier_episodes(show_slug: str, season: int, episode: int) -> Select[Episode]:
+def earlier_episodes(show_slug: str, season: int, episode: int) -> Select[Episode]:
     return (
         select(Episode)
         .join(Season)
