@@ -97,7 +97,8 @@ class AskResponse(BaseModel):
     cutoff: CutoffResponse
     model: str
     timing: TimingResponse | None
-    # Earlier episodes left out: still to fetch, and with no subtitles.
+    # Earlier episodes left out: still to fetch or summarise, and with no
+    # subtitles.
     earlier_waiting: int
     earlier_missing: int
 
@@ -424,7 +425,7 @@ def ask(
             if result.timing
             else None
         ),
-        earlier_waiting=waiting,
+        earlier_waiting=waiting + result.unsummarised,
         earlier_missing=missing,
     )
 

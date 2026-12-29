@@ -32,8 +32,10 @@ from app.auth import create_session
 from app.config import ANSWER_MODEL
 from app.db import SessionLocal, ping_db
 from app.embeddings import FAKE_EMBEDDING_MODEL, FakeEmbedder
+from app.library import FetchTools, get_fetch_tools
 from app.main import app as fastapi_app
 from app.models import AskUsage, Chunk, Episode, Season, Show, User
+from app.opensubtitles import FakeSubtitleSource
 from app.retrieval import AllowedChunk
 from app.usage import utc_today
 
@@ -366,6 +368,87 @@ def test_over_budget_adds_older_matches_and_says_so(
     assert "omitted" in context
     for canary in CANARIES:
         assert canary not in context
+
+
+@pytest.fixture
+def with_old_season(
+    seeded: tuple[Show, FakeEmbedder], db_session: Session
+) -> tuple[Show, FakeEmbedder]:
+    """The seeded show plus S0E1 (summarised) and S0E2 (not yet)."""
+    show, embedder = seeded
+    for episode in (1, 2):
+        add_chunk(
+            db_session,
+            show=show,
+            season=0,
+            episode=episode,
+            start_sec=0.0,
+            end_sec=5.0,
+            text=f"old-line-{episode}",
+            embedder=embedder,
+        )
+    episode_row(db_session, show, 0, 1).summary = "sum-old"
+    db_session.commit()
+    return show, embedder
+
+
+def test_over_budget_sends_summaries_of_what_is_left_out(
+    with_old_season: tuple[Show, FakeEmbedder], db_session: Session
+) -> None:
+    show, embedder = with_old_season
+    model, result = ask_service(db_session, show, embedder, max_transcript_chars=1)
+
+    prompt = model.calls[0][1]
+    assert "S0E1: sum-old" in prompt
+    assert prompt.index("sum-old") < prompt.index("CONTEXT:")
+    # S0E2 and S1E0 are too old to send and have no summary.
+    assert result.unsummarised == 2
+
+
+@pytest.mark.parametrize("timestamp_sec", [NOW, 0.0])
+def test_no_summary_from_the_current_or_a_later_episode_is_sent(
+    with_old_season: tuple[Show, FakeEmbedder],
+    db_session: Session,
+    timestamp_sec: float,
+) -> None:
+    show, embedder = with_old_season
+    other = db_session.scalar(
+        select(Show).where(Show.title == "Other Answer Show").order_by(Show.id.desc())
+    )
+    assert other is not None
+    for owner, season, episode in [
+        (show, 1, 1),
+        (show, 1, 2),
+        (show, 2, 1),
+        (other, 1, 1),
+        # Earlier than the viewer, but in another show.
+        (other, 0, 1),
+    ]:
+        row = episode_row(db_session, owner, season, episode)
+        row.summary = "CANARY-SUMMARY"
+    db_session.commit()
+
+    model, _ = ask_service(
+        db_session,
+        show,
+        embedder,
+        timestamp_sec=timestamp_sec,
+        max_transcript_chars=1,
+    )
+
+    prompt = model.calls[0][1]
+    assert "sum-old" in prompt
+    assert "CANARY-SUMMARY" not in prompt
+
+
+def test_summaries_are_not_sent_when_everything_fits(
+    with_old_season: tuple[Show, FakeEmbedder], db_session: Session
+) -> None:
+    show, embedder = with_old_season
+    model, result = ask_service(db_session, show, embedder)
+
+    assert "sum-old" not in model.calls[0][1]
+    assert result.unsummarised == 0
 
 
 def _allowed(count: int) -> tuple[AllowedChunk, ...]:
@@ -782,6 +865,10 @@ def api_client(
     fastapi_app.dependency_overrides[get_answer_models] = lambda: _test_resolver(
         {"deepseek-flash": model}
     )
+    # Background work after an answer must not reach a paid provider either.
+    fastapi_app.dependency_overrides[get_fetch_tools] = lambda: FetchTools(
+        FakeSubtitleSource, FakeEmbedder, FakeAnswerModel
+    )
     try:
         with TestClient(fastapi_app) as client:
             yield client, embedder, model
@@ -840,6 +927,21 @@ def test_ask_endpoint_uses_configured_transcript_budget(
 
     assert response.status_code == 200
     assert "omitted" in model.calls[0][1]
+
+
+def test_ask_counts_episodes_too_old_to_send(
+    api_client: tuple[TestClient, FakeEmbedder, FakeAnswerModel],
+    with_old_season: tuple[Show, FakeEmbedder],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, _, _ = api_client
+    show, _ = with_old_season
+    monkeypatch.setenv("MAX_TRANSCRIPT_CHARS", "1")
+    config.get_settings.cache_clear()
+
+    assert client.post("/ask", json=ask_payload(show)).json()["earlier_waiting"] == 2
+    # Summarised after that answer.
+    assert client.post("/ask", json=ask_payload(show)).json()["earlier_waiting"] == 0
 
 
 def test_ask_endpoint_provider_failure_returns_503(

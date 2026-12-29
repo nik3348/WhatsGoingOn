@@ -12,12 +12,12 @@ from collections.abc import Collection
 from dataclasses import dataclass
 from typing import Final
 
-from sqlalchemy import ColumnElement, and_, func, or_, select
+from sqlalchemy import ColumnElement, and_, func, or_, select, tuple_
 from sqlalchemy.orm import Session
 
 from app.config import EMBEDDING_DIMENSIONS
 from app.embeddings import Embedder
-from app.models import Chunk
+from app.models import Chunk, Episode, Season
 
 DEFAULT_LIMIT: Final = 8
 
@@ -51,6 +51,15 @@ class Transcript:
     chunks: tuple[AllowedChunk, ...]
     # False when older allowed chunks were left out to stay within budget.
     complete: bool
+
+
+@dataclass(frozen=True, slots=True)
+class EpisodeSummary:
+    """A whole earlier episode in short; no text if not written yet."""
+
+    season: int
+    episode: int
+    text: str | None
 
 
 def cutoff_predicate(
@@ -156,6 +165,34 @@ def load_transcript(
         ),
         complete=not rows or len(rows) == rows[0].allowed_count,
     )
+
+
+def load_summaries(
+    session: Session,
+    *,
+    show_id: int,
+    season: int,
+    episode: int,
+    through: tuple[int, int],
+) -> list[EpisodeSummary]:
+    """Read episodes up to ``through``, in story order.
+
+    A summary covers a whole episode, so only episodes strictly before the
+    viewer's are allowed, whatever ``through`` says.
+    """
+    place = tuple_(Season.number, Episode.number)
+    rows = session.execute(
+        select(Season.number, Episode.number, Episode.summary)
+        .join(Episode)
+        .where(
+            Season.show_id == show_id,
+            place < (season, episode),
+            place <= through,
+            Episode.subtitles == "ready",
+        )
+        .order_by(Season.number, Episode.number)
+    )
+    return [EpisodeSummary(*row) for row in rows]
 
 
 def retrieve_chunks(
