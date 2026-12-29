@@ -24,6 +24,8 @@ export function AskBar({
   onQuestionChange,
   pending,
   onAsk,
+  canRecap,
+  onRecap,
   error,
   showSignIn,
 }: {
@@ -33,6 +35,9 @@ export function AskBar({
   onQuestionChange: (value: string) => void
   pending: boolean
   onAsk: (question: string) => void
+  /** Whether anything comes before this episode. */
+  canRecap: boolean
+  onRecap: () => void
   error: string | null
   showSignIn: boolean
 }) {
@@ -89,19 +94,30 @@ export function AskBar({
         </p>
       )}
       <div className="starters" role="group" aria-label="One-tap questions">
-        {STARTERS.map((starter) => (
+        {canRecap && (time === '' || timeSec === 0) ? (
           <button
-            key={starter.label}
             type="button"
             className="quiet"
-            disabled={timeSec === null}
             // Truly disabling the tapped button would drop keyboard focus.
             aria-disabled={pending}
-            onClick={() => !pending && onAsk(starter.question)}
+            onClick={() => !pending && onRecap()}
           >
-            {starter.label}
+            What do I need to know?
           </button>
-        ))}
+        ) : (
+          STARTERS.map((starter) => (
+            <button
+              key={starter.label}
+              type="button"
+              className="quiet"
+              disabled={timeSec === null}
+              aria-disabled={pending}
+              onClick={() => !pending && onAsk(starter.question)}
+            >
+              {starter.label}
+            </button>
+          ))
+        )}
       </div>
       <form
         onSubmit={(event) => {

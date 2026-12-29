@@ -22,8 +22,10 @@ import {
   logout,
 } from '../lib/api'
 import type { Place } from '../lib/place'
-import { restorePlace, savePlace } from '../lib/place'
+import { isFirstEpisode, restorePlace, savePlace } from '../lib/place'
 import { formatMmSs, parseMmSs } from '../lib/timestamp'
+
+const RECAP_QUESTION = 'What do I need to know before this episode?'
 
 export const Route = createFileRoute('/')({ component: Home })
 
@@ -93,7 +95,11 @@ function Home() {
   const [place, setPlace] = useState<Place | null>(null)
   const [changing, setChanging] = useState(false)
   const [question, setQuestion] = useState('')
-  const [pending, setPending] = useState<string | null>(null)
+  const [pending, setPending] = useState<{
+    question: string
+    /** The answer waits for this episode's subtitles. */
+    fetching: boolean
+  } | null>(null)
   // Newest first; kept until reload.
   const [entries, setEntries] = useState<Array<Entry>>([])
   const [submitError, setSubmitError] = useState<AskError | null>(null)
@@ -171,7 +177,6 @@ function Home() {
     selectedShow && place
       ? `${selectedShow.title} S${place.season} E${place.episode}`
       : ''
-  const ready = place !== null && timeSec !== null && pending === null
 
   /** Move to another episode. Keeping the time could reveal that episode. */
   function goTo(show: ShowSummary, season: number, episode: number) {
@@ -203,11 +208,12 @@ function Home() {
     })
   }
 
-  async function ask(text: string) {
+  async function ask(text: string, atSec = timeSec) {
     const asked = text.trim()
-    if (!ready || asked === '') return
+    if (!place || atSec === null || pending !== null || asked === '') return
 
-    setPending(asked)
+    // At 0:00 nothing in this episode is needed yet.
+    setPending({ question: asked, fetching: atSec > 0 && !episodeReady })
     setSubmitError(null)
     setLimitReason(null)
     try {
@@ -215,7 +221,7 @@ function Home() {
         show_slug: place.showSlug,
         season: place.season,
         episode: place.episode,
-        timestamp_sec: timeSec,
+        timestamp_sec: atSec,
         question: asked,
         ...(modelId ? { model: modelId } : {}),
       })
@@ -359,11 +365,11 @@ function Home() {
           >
             {pending !== null && (
               <>
-                <h2>{pending}</h2>
+                <h2>{pending.question}</h2>
                 <p className="waiting">
-                  {episodeReady
-                    ? 'Going over what you’ve seen so far…'
-                    : 'Getting this episode’s subtitles, then answering…'}
+                  {pending.fetching
+                    ? 'Getting this episode’s subtitles, then answering…'
+                    : 'Going over what you’ve seen so far…'}
                 </p>
               </>
             )}
@@ -425,6 +431,8 @@ function Home() {
             onQuestionChange={setQuestion}
             pending={pending !== null}
             onAsk={(text) => void ask(text)}
+            canRecap={!isFirstEpisode(selectedShow, place)}
+            onRecap={() => void ask(RECAP_QUESTION, 0)}
             error={
               submitError &&
               (submitError.about === placeLabel

@@ -1,6 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { matchingShows, nextEpisode, restorePlace, savePlace } from './place'
+import {
+  isFirstEpisode,
+  matchingShows,
+  nextEpisode,
+  restorePlace,
+  savePlace,
+} from './place'
 
 const SHOWS = [
   {
@@ -115,5 +121,15 @@ describe('matchingShows', () => {
     ['zzz', []],
   ])('filters titles by %j', (query, slugs) => {
     expect(matchingShows(shows, query).map((show) => show.slug)).toEqual(slugs)
+  })
+})
+
+describe('first episode', () => {
+  it('is only the first one listed', () => {
+    const at = (season: number, episode: number) =>
+      isFirstEpisode(SHOWS[0], { ...FIRST, season, episode })
+    expect(at(1, 1)).toBe(true)
+    expect(at(1, 2)).toBe(false)
+    expect(at(2, 1)).toBe(false)
   })
 })

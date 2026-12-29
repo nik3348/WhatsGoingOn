@@ -252,7 +252,7 @@ test('time and question stay on a small screen', async ({ page }) => {
 })
 
 /** Six shows of 24 episodes, watching the last one. */
-async function stubShows(page: Page) {
+async function stubShows(page: Page, time = '10:00') {
   const episodes = Array.from({ length: 24 }, (_, index) => ({
     number: index + 1,
     ready: true,
@@ -263,12 +263,12 @@ async function stubShows(page: Page) {
     seasons: [{ number: 1, episodes }],
   }))
   await page.route('**/shows', (route) => route.fulfill({ json: shows }))
-  await page.addInitScript(() => {
+  await page.addInitScript((saved) => {
     localStorage.setItem(
       'place',
-      JSON.stringify({ showSlug: 'f', season: 1, episode: 2, time: '10:00' }),
+      JSON.stringify({ showSlug: 'f', season: 1, episode: 2, time: saved }),
     )
-  })
+  }, time)
 }
 
 test('an error says which episode it is about after moving on', async ({
@@ -418,4 +418,51 @@ test('a one-tap question keeps keyboard focus and asks only once', async ({
   await expect(catchUp).toBeEnabled()
   await expect(catchUp).toBeFocused()
   expect(asks).toBe(1)
+})
+
+test('before starting, one tap asks what you need to know', async ({
+  page,
+}) => {
+  await stubShows(page, '')
+  let release = () => {}
+  await page.route('**/ask', async (route) => {
+    await new Promise<void>((resolve) => (release = resolve))
+    await route.fulfill({
+      status: 503,
+      json: { detail: 'none', reason: 'download_limit' },
+    })
+  })
+  await page.goto('/')
+  const recap = page.getByRole('button', { name: 'What do I need to know?' })
+  const catchUp = page.getByRole('button', { name: 'Catch up' })
+  await expect(recap).toBeEnabled()
+  await expect(catchUp).toHaveCount(0)
+
+  const asked = page.waitForRequest('**/ask')
+  await recap.press('Enter')
+  expect((await asked).postDataJSON()).toMatchObject({
+    season: 1,
+    episode: 2,
+    timestamp_sec: 0,
+    question: 'What do I need to know before this episode?',
+  })
+  await expect(recap).toBeDisabled()
+  release()
+  await expect(page.getByTestId('form-error')).toBeVisible()
+  await expect(recap).toBeFocused()
+
+  await page.getByTestId('timestamp-input').fill('10:00')
+  await expect(recap).toHaveCount(0)
+  await expect(catchUp).toBeEnabled()
+  await page.getByTestId('timestamp-input').fill('00:00')
+  await expect(recap).toBeEnabled()
+  await expect(catchUp).toHaveCount(0)
+})
+
+test('the first episode has nothing to catch up on', async ({ page }) => {
+  await openReady(page)
+  await expect(
+    page.getByRole('button', { name: 'What do I need to know?' }),
+  ).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Catch up' })).toBeDisabled()
 })

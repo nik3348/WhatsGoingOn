@@ -46,6 +46,15 @@ export function restorePlace(shows: Array<ShowSummary>): Place | null {
   }
 }
 
+/** Whether nothing in the show comes before this episode. */
+export function isFirstEpisode(show: ShowSummary, place: Place): boolean {
+  const season = show.seasons.at(0)
+  return (
+    season?.number === place.season &&
+    season.episodes.at(0)?.number === place.episode
+  )
+}
+
 /** The next listed episode after this one, or null after the last. */
 export function nextEpisode(
   show: ShowSummary,
