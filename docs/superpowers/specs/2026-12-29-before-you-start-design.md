@@ -1,7 +1,7 @@
 # "What do I need to know?" before an episode
 
-**Status:** approved 2026-12-29 (behaviour agreed in conversation; the two
-points marked *changed* are for the owner to confirm with the plan).
+**Status:** implemented 2026-12-29, commits `6947385`..`91a74cb` (the two
+points marked *changed* were confirmed with the plan).
 
 ## Why
 
