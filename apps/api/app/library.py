@@ -1,7 +1,7 @@
 """Adding shows and fetching their subtitles when a viewer asks.
 
-An episode starts as "wanted". ``/ask`` fetches the current one, then
-``catch_up`` fetches earlier ones after the answer. Nothing later than the
+An episode starts as "wanted". ``/ask`` fetches the current one, or at 0:00 the
+one before it, then ``catch_up`` fetches earlier ones after the answer. Nothing later than the
 viewer's episode is ever fetched.
 """
 
@@ -115,6 +115,33 @@ def ensure_episode(
         raise NoSubtitlesError
     with _open(tools) as (source, embedder):
         _fetch(session, row.id, source, embedder)
+
+
+def ensure_previous_episode(
+    session: Session, tools: FetchTools, show_slug: str, season: int, episode: int
+) -> None:
+    """Fetch the episode just before the viewer's, for a question at 0:00.
+
+    Nothing in the viewer's own episode has been said yet, so it is not needed.
+    A failure only matters when there is no other earlier episode to use.
+    """
+    rows = session.scalars(
+        earlier_episodes(show_slug, season, episode).order_by(
+            Season.number.desc(), Episode.number.desc()
+        )
+    ).all()
+    if not rows or rows[0].subtitles == "ready" or not _is_due(rows[0]):
+        return
+    any_ready = any(row.subtitles == "ready" for row in rows)
+    try:
+        with _open(tools) as (source, embedder):
+            _fetch(session, rows[0].id, source, embedder)
+    except NoSubtitlesError:
+        return
+    except RuntimeError as exc:
+        if not any_ready:
+            raise
+        logger.warning("fetching the previous episode failed: %s", exc)
 
 
 # shortcut: one catch-up at a time in this process, and a restart drops it;

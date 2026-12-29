@@ -365,6 +365,56 @@ def test_missing_earlier_episode_does_not_block_an_answer(world: World) -> None:
     assert "omitted" in world.prompt()
 
 
+def test_at_the_start_the_previous_episode_is_fetched_instead(world: World) -> None:
+    response = world.ask(2, 1, 0)
+
+    assert response.status_code == 200
+    # The new episode's own subtitles are not needed yet.
+    assert world.source.requested == [(1, 2), (1, 1)]
+    assert world.states()[(2, 1)] == "wanted"
+    assert "] S1E2 " in world.prompt()
+    assert "] S2E1 " not in world.prompt()
+
+
+def test_at_the_start_stored_episodes_are_enough_without_downloads(
+    world: World,
+) -> None:
+    world.ask(1, 1, 600)
+    world.source.remaining = 0
+
+    response = world.ask(2, 1, 0)
+
+    assert response.status_code == 200
+    assert "] S1E1 " in world.prompt()
+
+
+def test_at_the_start_with_nothing_stored_and_no_downloads(world: World) -> None:
+    world.source.remaining = 0
+    response = world.ask(2, 1, 0)
+
+    assert response.status_code == 503
+    assert response.json()["reason"] == "download_limit"
+
+
+def test_at_the_start_a_previous_episode_without_a_file_is_skipped(
+    world: World,
+) -> None:
+    world.source.srt = "not subtitles"
+    response = world.ask(1, 2, 0)
+
+    assert response.status_code == 200
+    assert response.json()["insufficient_context"] is True
+    assert response.json()["earlier_missing"] == 1
+
+
+def test_at_the_start_of_the_first_episode_nothing_is_fetched(world: World) -> None:
+    response = world.ask(1, 1, 0)
+
+    assert response.status_code == 200
+    assert response.json()["insufficient_context"] is True
+    assert world.source.requested == []
+
+
 def test_timing_margin_until_confirmed(world: World) -> None:
     # "lighthouse keeper" ends at 545: inside the last 30 seconds at 560.
     early = world.ask(1, 1, 560).json()

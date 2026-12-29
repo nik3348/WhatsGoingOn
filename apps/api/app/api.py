@@ -43,6 +43,7 @@ from app.library import (
     catch_up,
     count_unread,
     ensure_episode,
+    ensure_previous_episode,
     get_fetch_tools,
     set_timing,
 )
@@ -354,7 +355,10 @@ def ask(
 
     place = (request.show_slug, request.season, request.episode)
     try:
-        ensure_episode(session, fetch_tools, *place)
+        if request.timestamp_sec == 0:
+            ensure_previous_episode(session, fetch_tools, *place)
+        else:
+            ensure_episode(session, fetch_tools, *place)
         waiting, missing = count_unread(session, *place)
         result = answer_question(
             session,
