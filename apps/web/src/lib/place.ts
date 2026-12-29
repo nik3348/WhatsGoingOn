@@ -46,6 +46,32 @@ export function restorePlace(shows: Array<ShowSummary>): Place | null {
   }
 }
 
+/** The next listed episode after this one, or null after the last. */
+export function nextEpisode(
+  show: ShowSummary,
+  place: Place,
+): { season: number; episode: number } | null {
+  const all = show.seasons.flatMap((season) =>
+    season.episodes.map((episode) => ({
+      season: season.number,
+      episode: episode.number,
+    })),
+  )
+  const current = all.findIndex(
+    (item) => item.season === place.season && item.episode === place.episode,
+  )
+  return current === -1 ? null : (all.at(current + 1) ?? null)
+}
+
+/** The shows whose title contains what was typed. */
+export function matchingShows(
+  shows: Array<ShowSummary>,
+  query: string,
+): Array<ShowSummary> {
+  const wanted = query.trim().toLowerCase()
+  return shows.filter((show) => show.title.toLowerCase().includes(wanted))
+}
+
 function readSaved(): { [Key in keyof Place]?: unknown } | null {
   try {
     const value: unknown = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '')

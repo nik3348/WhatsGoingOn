@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { restorePlace, savePlace } from './place'
+import { matchingShows, nextEpisode, restorePlace, savePlace } from './place'
 
 const SHOWS = [
   {
@@ -80,5 +80,40 @@ describe('remembered place', () => {
   it('has no place without shows', () => {
     stubStorage(null)
     expect(restorePlace([])).toBeNull()
+  })
+})
+
+const listed = (...numbers: Array<number>) =>
+  numbers.map((number) => ({ number, ready: true }))
+const GAPS = {
+  slug: 'gaps',
+  title: 'The Gaps',
+  seasons: [
+    { number: 1, episodes: listed(1, 3) },
+    { number: 2, episodes: [] },
+    { number: 3, episodes: listed(1) },
+  ],
+}
+
+describe('nextEpisode', () => {
+  it.each([
+    ['skips a missing number', 1, 1, { season: 1, episode: 3 }],
+    ['skips an empty season', 1, 3, { season: 3, episode: 1 }],
+    ['has nothing after the last', 3, 1, null],
+    ['has nothing after an unknown episode', 9, 9, null],
+  ])('%s', (_name, season, episode, expected) => {
+    const place = { showSlug: 'gaps', season, episode, time: '9:00' }
+    expect(nextEpisode(GAPS, place)).toEqual(expected)
+  })
+})
+
+describe('matchingShows', () => {
+  const shows = [...SHOWS, GAPS]
+  it.each([
+    ['  gAp ', ['gaps']],
+    ['', ['harbor', 'gaps']],
+    ['zzz', []],
+  ])('filters titles by %j', (query, slugs) => {
+    expect(matchingShows(shows, query).map((show) => show.slug)).toEqual(slugs)
   })
 })
