@@ -1,7 +1,7 @@
 # Asking Flow Design
 
 Status: approved 2026-12-29 (in conversation); implemented 2026-12-29
-(commits `0ba4717`..`f6d9f96`). Builds on
+(commits `0ba4717`..`b41c5fe`). Builds on
 `2026-12-28-viewer-ui-design.md`; anything not mentioned here stays as it is.
 
 ## Why
