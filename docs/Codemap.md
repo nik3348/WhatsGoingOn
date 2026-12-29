@@ -28,9 +28,13 @@ Steps 0a–5 done and verified on 2026-12-14: API serves `/health`, `/shows`, an
   - `app/tvmaze.py` / `app/opensubtitles.py` — show search and subtitle
     file clients, with fakes for `FAKE_PROVIDERS=1`
   - `app/library.py` — `add_show`, `ensure_episode` (fetch before answering),
+    `ensure_previous_episode` (the same at 0:00),
     `catch_up` (earlier episodes, after the answer), `count_unread`,
     `set_timing`
-  - `app/retrieval.py` — `cutoff_predicate` (show-scoped SQL cutoff),
+  - `app/summaries.py` — `summarise_earlier`: after an answer, summarises
+    earlier episodes of shows over the transcript budget
+  - `app/retrieval.py` — `load_summaries` (strictly earlier episodes),
+    `cutoff_predicate` (show-scoped SQL cutoff),
     `load_transcript` (newest allowed chunks up to a budget) and
     `retrieve_chunks` (vector search); `AllowedChunk`, `RetrievedChunk`
   - `app/answering.py` — `answer_question`, prompt building,
@@ -53,7 +57,7 @@ Steps 0a–5 done and verified on 2026-12-14: API serves `/health`, `/shows`, an
     `LimitDecision`
   - `alembic/versions/0001_enable_pgvector.py`,
     `0002_initial_schema.py`, `0003_auth_usage.py`,
-    `0004_fetched_subtitles.py`; `alembic/env.py` uses
+    `0004_fetched_subtitles.py`, `0005_episode_summary.py`; `alembic/env.py` uses
     `Base.metadata`
   - `live_eval.py` (apps/api root) — opt-in live Voyage + answer-provider
     eval CLI over Harbor Lights (`--model` selects registry id), dry-run
@@ -66,7 +70,8 @@ Steps 0a–5 done and verified on 2026-12-14: API serves `/health`, `/shows`, an
 - `apps/web/` — TanStack Start (React, Vite), package name `web`
   - `src/routes/index.tsx` — page state and requests: place line, newest
     answer, earlier questions (until reload), Settings with the model picker
-  - `src/components/AskBar.tsx` — time, minute buttons, one-tap questions and
+  - `src/components/AskBar.tsx` — time, minute buttons, one-tap questions (one
+    recap button before the episode starts) and
     question box, kept at the bottom of the screen, above a phone keyboard
   - `src/components/ChangePlace.tsx` — next episode, shows, seasons, episodes
     and the search for new shows; in a dialog, or on the page without shows
@@ -145,7 +150,8 @@ cannot understate the cutoff. See `AGENTS.md` → "Spoiler invariant" and the
 ## Answer path
 
 `answer_question` loads the transcript (`MAX_TRANSCRIPT_CHARS`). If it is
-incomplete, it adds the 40 closest older chunks and tells the model that
+incomplete, it adds the 40 closest older chunks and the stored summaries of
+the episodes left out, and tells the model that
 dialogue is omitted. The prompt puts the excerpts first (stable prefix for
 provider caching), then the server cutoff and question. `SYSTEM_PROMPT`
 forbids later scenes/episodes/seasons, outside knowledge, and speculation,

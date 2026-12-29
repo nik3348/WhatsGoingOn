@@ -26,7 +26,8 @@ never reveal anything from later than that point.
 - Fetched shows: `GET /shows/search` + `POST /shows` (TVmaze, `app/tvmaze.py`)
   store episode numbers as `episodes.subtitles = "wanted"`; `/ask` fetches the
   current episode from OpenSubtitles (`app/opensubtitles.py`), then
-  `app/library.py` `catch_up` fetches earlier ones in the background. Never
+  `app/library.py` `catch_up` fetches earlier ones in the background. At
+  0:00 `/ask` fetches the previous episode instead of the current one. Never
   fetch later episodes. **Single viewer only**: their terms forbid serving
   stored files to other users, so this must change before the app is public.
 - `data/demo/` — synthetic "Harbor Lights" demo show (invented SRTs,
@@ -63,7 +64,10 @@ A chunk is retrievable only within the viewer's show AND iff:
   single-table predicate; `ix_chunks_cutoff` covers
   `(show_id, season, episode, end_sec)`. No ANN index for MVP — exact scan
   after filtering.
-- The answer prompt receives only filtered chunks. If they are insufficient,
+- `episodes.summary` covers a whole episode, so it is usable only when
+  `(season, episode) < (now.season, now.episode)` in the same show. Read it
+  only through `load_summaries`. Fixtures need canary summaries too.
+- The answer prompt receives only filtered chunks and summaries. If they are insufficient,
   answer that the information is not available yet — never speculate about
   later scenes, episodes, or seasons.
 - Every retrieval test fixture includes canary chunks that must NOT be
@@ -97,7 +101,9 @@ A chunk is retrievable only within the viewer's show AND iff:
   bullets and `**bold**`, which the web `parseAnswer` renders.
 - `/ask` sends the whole allowed transcript up to `MAX_TRANSCRIPT_CHARS` (env,
   default 400,000). Over that it keeps the newest chunks and adds vector-search
-  matches from older ones; only then is an embedding call made. There is no
+  matches from older ones; only then is an embedding call made. It also sends
+  `episodes.summary` for the older ones, which `app/summaries.py` writes after
+  an answer: one model call per episode, once, outside the daily limits. There is no
   relevance threshold. With no allowed chunk it returns a fixed "not available
   yet" answer without calling the model; the model uses the same sentence to
   refuse, which sets `insufficient_context`.
