@@ -15,7 +15,7 @@ of retro-ticking its checkboxes, which stay frozen as written.
 | Transcript context: answer from the whole allowed transcript | `specs/2026-12-28-transcript-context-design.md` | `plans/2026-12-28-transcript-context.md` | Implemented 2026-12-28, commits `e1c0f43`..`4e2ae02`; live eval 11/11. Removes item 1's threshold |
 | Viewer UI: place sentence, one-tap questions, cited lines | `specs/2026-12-28-viewer-ui-design.md` | `plans/2026-12-28-viewer-ui.md` | Implemented 2026-12-28, commits `c8a2d61`..`d698757` |
 | Fetch subtitles for any show | `specs/2026-12-28-fetch-subtitles-design.md` | `plans/2026-12-28-fetch-subtitles.md` | Implemented 2026-12-28, commit `ec3bea5`; checked against a real show (Severance S1E1–2) |
-| Asking flow: fixed ask bar, change panel, folded extras | `specs/2026-12-29-asking-flow-design.md` | `plans/2026-12-29-asking-flow.md` | Implemented 2026-12-29, commits `0ba4717`..`b41c5fe`; the phone keyboard still needs a check on a real phone |
+| Asking flow: fixed ask bar, change panel, folded extras | `specs/2026-12-29-asking-flow-design.md` | `plans/2026-12-29-asking-flow.md` | Implemented 2026-12-29, commits `0ba4717`..`b41c5fe`; phone keyboard checked on a real phone |
 
 Steps 0–5 (schema, ingestion, retrieval, `/ask`, web UI, demo eval)
 predate this index; their standing spec is `AGENTS.md` plus the test
