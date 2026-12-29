@@ -8,7 +8,8 @@ never reveal anything from later than that point.
 
 - `apps/web` — TanStack Start (React, Vite; pnpm workspace package `web`).
   Dev server http://localhost:3000; the home route is the whole UI: place
-  sentence, question, answer with cited lines. Changing episode must clear
+  line with a change panel, answer with cited lines, and an ask bar kept at
+  the bottom of the screen (time, question). Changing episode must clear
   the time, or the old one could reveal the new episode.
 - `apps/api` — FastAPI, SQLAlchemy 2 (sync, psycopg), Alembic, uv.
   Entrypoint `app.main:app`; models in `app/models.py`.

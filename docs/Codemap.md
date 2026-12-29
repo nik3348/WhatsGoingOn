@@ -64,17 +64,21 @@ Steps 0a–5 done and verified on 2026-12-14: API serves `/health`, `/shows`, an
     live-eval case-data validation (DB tests skip when Postgres is
     unreachable); fixtures under `tests/fixtures/`
 - `apps/web/` — TanStack Start (React, Vite), package name `web`
-  - `src/routes/index.tsx` — page state: place sentence (show/season/
-    episode selects + time), minute buttons, one-tap questions, form, newest
+  - `src/routes/index.tsx` — page state and requests: place line, newest
     answer, earlier questions (until reload), Settings with the model picker
+  - `src/components/AskBar.tsx` — time, minute buttons, one-tap questions and
+    question box, kept at the bottom of the screen, above a phone keyboard
+  - `src/components/ChangePlace.tsx` — next episode, shows, seasons, episodes
+    and the search for new shows; in a dialog, or on the page without shows
   - `src/components/AnswerCard.tsx` — answer text, one strip per cited
     episode, cited lines
-  - `src/components/FindShow.tsx` (search and add a show),
-    `TimingCheck.tsx` (confirm or correct a fetched episode's timing)
+  - `src/components/TimingCheck.tsx` — confirm or correct a fetched episode's
+    timing
   - `src/lib/api.ts` (`fetchShows`/`fetchModels`/`askQuestion`/`fetchMe`,
     `ApiError`, `VITE_API_URL`); `timestamp.ts` (`parseMmSs`/`formatMmSs`
     mirroring the server, `typedTime`, `nudgeTime`); `place.ts` (place in
-    localStorage); `sources.ts` (`groupSources`); `answer-text.ts`
+    localStorage, `nextEpisode`, `matchingShows`); `keyboard.ts`
+    (`keyboardInset`); `sources.ts` (`groupSources`); `answer-text.ts`
     (`parseAnswer`); each with tests
   - `src/styles.css` — dark-only tokens; Atkinson Hyperlegible, self-hosted
   - `playwright.config.ts` (`WEB_PORT`, default 3000) + `e2e/smoke.spec.ts` +
