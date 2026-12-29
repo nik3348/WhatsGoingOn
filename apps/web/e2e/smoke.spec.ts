@@ -3,19 +3,28 @@ import type { Page } from '@playwright/test'
 
 const QUESTION = 'Who is standing at the door?'
 
-/** Open the page, wait for the shows, and pick the seeded one. */
+/** Choose a show and episode in the change panel. */
+async function pick(page: Page, show: string, episode: number) {
+  await page.getByTestId('change-place').click()
+  const panel = page.getByTestId('change-panel')
+  await panel.getByRole('button', { name: show, exact: true }).click()
+  await panel
+    .getByRole('button', { name: `Episode ${episode}`, exact: true })
+    .click()
+  await expect(panel).toHaveCount(0)
+}
+
+/** Open the page and pick the seeded show. */
 async function openReady(page: Page) {
   await page.goto('/')
-  await expect(page.getByTestId('show-select')).toBeVisible()
-  await page.getByTestId('show-select').selectOption('e2e-demo')
+  await pick(page, 'E2E Demo Show', 1)
 }
 
 test('an answer shows its place and the lines it came from', async ({
   page,
 }) => {
   await openReady(page)
-  await expect(page.getByTestId('season-select')).toHaveValue('1')
-  await expect(page.getByTestId('episode-select')).toHaveValue('1')
+  await expect(page.getByTestId('place-line')).toContainText('S1 E1')
 
   // Digits only, as on a phone number pad.
   await page.getByTestId('timestamp-input').pressSequentially('1000')
@@ -64,17 +73,17 @@ test('the place is remembered, but the time never follows to another episode', a
   page,
 }) => {
   await openReady(page)
-  await page.getByTestId('episode-select').selectOption('2')
+  await pick(page, 'E2E Demo Show', 2)
   await page.getByTestId('timestamp-input').fill('09:30')
   await page.getByRole('button', { name: '+1 min' }).click()
   await expect(page.getByTestId('timestamp-input')).toHaveValue('10:30')
 
   await page.reload()
-  await expect(page.getByTestId('show-select')).toHaveValue('e2e-demo')
-  await expect(page.getByTestId('episode-select')).toHaveValue('2')
+  await expect(page.getByTestId('place-line')).toContainText('E2E Demo Show')
+  await expect(page.getByTestId('place-line')).toContainText('S1 E2')
   await expect(page.getByTestId('timestamp-input')).toHaveValue('10:30')
 
-  await page.getByTestId('episode-select').selectOption('1')
+  await pick(page, 'E2E Demo Show', 1)
   await expect(page.getByTestId('timestamp-input')).toHaveValue('')
 })
 
@@ -105,13 +114,14 @@ test('any show can be found, asked about and its timing checked', async ({
   page,
 }) => {
   await openReady(page)
-  await page.getByTestId('find-show').click()
+  await page.getByTestId('change-place').click()
   await page.getByTestId('find-input').fill('fetched demo')
   await page.getByTestId('find-input').press('Enter')
   await page.getByRole('button', { name: /Fetched Demo Show/ }).click()
-  await expect(page.getByTestId('show-select')).toHaveValue('tvmaze-0')
-
-  await page.getByTestId('episode-select').selectOption('2')
+  await page.getByRole('button', { name: 'Episode 2', exact: true }).click()
+  await expect(page.getByTestId('place-line')).toContainText(
+    'Fetched Demo Show',
+  )
   await page.getByTestId('timestamp-input').fill('10:00')
   await page.getByTestId('question-input').fill(QUESTION)
   await page.getByTestId('ask-submit').click()
@@ -138,4 +148,54 @@ test('any show can be found, asked about and its timing checked', async ({
   await expect(page.getByTestId('timing-check')).toContainText('Timing off?')
   await expect(page.getByTestId('timing-check')).toContainText('09:05')
   await expect(page.getByTestId('unread')).toHaveCount(0)
+})
+
+test('next episode clears the time and stops at the last one', async ({
+  page,
+}) => {
+  await openReady(page)
+  await page.getByTestId('timestamp-input').fill('10:00')
+  await page.getByTestId('change-place').click()
+  await page.getByTestId('next-episode').click()
+  await expect(page.getByTestId('place-line')).toContainText('S1 E2')
+  await expect(page.getByTestId('timestamp-input')).toHaveValue('')
+  await page.getByTestId('change-place').click()
+  await expect(page.getByTestId('change-panel')).toBeVisible()
+  await expect(page.getByTestId('next-episode')).toHaveCount(0)
+})
+
+test('looking around in the panel keeps the place and time', async ({
+  page,
+}) => {
+  await openReady(page)
+  await page.getByTestId('timestamp-input').fill('10:00')
+  await page.getByTestId('change-place').click()
+  await page.getByTestId('find-input').fill('zzz')
+  await expect(
+    page.getByRole('button', { name: 'E2E Demo Show', exact: true }),
+  ).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  // The search field may use the first Escape to clear itself.
+  if (await page.getByTestId('change-panel').count())
+    await page.keyboard.press('Escape')
+  await expect(page.getByTestId('change-panel')).toHaveCount(0)
+  await expect(page.getByTestId('change-place')).toBeFocused()
+  await expect(page.getByTestId('timestamp-input')).toHaveValue('10:00')
+
+  await pick(page, 'E2E Demo Show', 1)
+  await expect(page.getByTestId('timestamp-input')).toHaveValue('10:00')
+})
+
+test('with no shows yet, the search is on the page', async ({ page }) => {
+  await page.route('**/shows', (route) =>
+    route.request().method() === 'GET'
+      ? route.fulfill({ json: [] })
+      : route.continue(),
+  )
+  await page.goto('/')
+  await page.getByTestId('find-input').fill('fetched demo')
+  await page.getByTestId('find-input').press('Enter')
+  await page.getByRole('button', { name: /Fetched Demo Show/ }).click()
+  await page.getByRole('button', { name: 'Episode 1', exact: true }).click()
+  await expect(page.getByTestId('place-line')).toContainText('S1 E1')
 })

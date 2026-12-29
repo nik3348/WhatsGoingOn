@@ -2,7 +2,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { AnswerBody } from '../components/AnswerCard'
-import { FindShow } from '../components/FindShow'
+import { ChangePanel, PlacePicker } from '../components/ChangePlace'
 import { TimingCheck } from '../components/TimingCheck'
 import type {
   AskResponse,
@@ -96,6 +96,7 @@ function Home() {
   const [models, setModels] = useState<Array<ModelSummary>>([])
   const [modelId, setModelId] = useState<string | null>(null)
   const [place, setPlace] = useState<Place | null>(null)
+  const [changing, setChanging] = useState(false)
   const [timeLeft, setTimeLeft] = useState(false)
   const [question, setQuestion] = useState('')
   const [pending, setPending] = useState<string | null>(null)
@@ -181,18 +182,14 @@ function Home() {
   const ready = place !== null && timeSec !== null && pending === null
 
   /** Move to another episode. Keeping the time could reveal that episode. */
-  function goTo(show: ShowSummary, seasonNumber?: number, episode?: number) {
-    const season =
-      show.seasons.find((item) => item.number === seasonNumber) ??
-      show.seasons.at(0)
-    const episodeNumber = episode ?? season?.episodes.at(0)?.number
-    if (!season || episodeNumber === undefined) return
-    setPlace({
-      showSlug: show.slug,
-      season: season.number,
-      episode: episodeNumber,
-      time: '',
-    })
+  function goTo(show: ShowSummary, season: number, episode: number) {
+    if (
+      show.slug === place?.showSlug &&
+      season === place.season &&
+      episode === place.episode
+    )
+      return
+    setPlace({ showSlug: show.slug, season, episode, time: '' })
   }
 
   function setTime(value: string) {
@@ -210,7 +207,6 @@ function Home() {
         data: [...others, show].sort((a, b) => a.title.localeCompare(b.title)),
       }
     })
-    goTo(show)
   }
 
   async function ask(text: string) {
@@ -323,7 +319,12 @@ function Home() {
         </div>
       )}
       {showsState.status === 'ok' && place === null && (
-        <FindShow open onAdded={handleAdded} />
+        <PlacePicker
+          shows={shows}
+          place={null}
+          onPick={goTo}
+          onAdded={handleAdded}
+        />
       )}
 
       {place && selectedShow && selectedSeason && (
@@ -332,56 +333,30 @@ function Home() {
             aria-label="Where you are"
             className={started ? 'place place-compact' : 'place'}
           >
+            <p className="place-line" data-testid="place-line">
+              <span className="place-title">{selectedShow.title}</span>
+              <span className="place-episode">
+                {`S${place.season} E${place.episode}`}
+              </span>
+              <button
+                type="button"
+                className="quiet"
+                data-testid="change-place"
+                onClick={() => setChanging(true)}
+              >
+                Change
+              </button>
+            </p>
+            {changing && (
+              <ChangePanel
+                shows={shows}
+                place={place}
+                onPick={goTo}
+                onAdded={handleAdded}
+                onClose={() => setChanging(false)}
+              />
+            )}
             <p className="sentence">
-              I’m watching{' '}
-              <select
-                aria-label="Show"
-                data-testid="show-select"
-                value={place.showSlug}
-                onChange={(event) => {
-                  const show = shows.find(
-                    (item) => item.slug === event.target.value,
-                  )
-                  if (show) goTo(show)
-                }}
-              >
-                {shows.map((show) => (
-                  <option key={show.slug} value={show.slug}>
-                    {show.title}
-                  </option>
-                ))}
-              </select>
-              , season{' '}
-              <select
-                aria-label="Season"
-                data-testid="season-select"
-                value={place.season}
-                onChange={(event) =>
-                  goTo(selectedShow, Number(event.target.value))
-                }
-              >
-                {selectedShow.seasons.map((item) => (
-                  <option key={item.number} value={item.number}>
-                    {item.number}
-                  </option>
-                ))}
-              </select>
-              , episode{' '}
-              <select
-                aria-label="Episode"
-                data-testid="episode-select"
-                value={place.episode}
-                onChange={(event) =>
-                  goTo(selectedShow, place.season, Number(event.target.value))
-                }
-              >
-                {selectedSeason.episodes.map((item) => (
-                  <option key={item.number} value={item.number}>
-                    {item.number}
-                  </option>
-                ))}
-              </select>
-              , at{' '}
               <input
                 aria-label="Time in the episode"
                 data-testid="timestamp-input"
@@ -424,7 +399,6 @@ function Home() {
                 {timeError}
               </p>
             )}
-            <FindShow onAdded={handleAdded} />
           </section>
 
           <section

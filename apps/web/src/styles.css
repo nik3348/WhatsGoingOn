@@ -368,8 +368,12 @@ summary {
 
 .settings select {
   display: block;
-  min-height: 2.75rem;
   margin-top: 0.25rem;
+}
+
+.settings select,
+.episodes select {
+  min-height: 2.75rem;
   padding: 0 0.75rem;
   border: 1px solid var(--soft);
   border-radius: 0.5rem;
@@ -377,13 +381,84 @@ summary {
   color: var(--ink);
 }
 
-/* Finding a show and checking its timing */
+/* Changing the place and checking its timing */
 
-.find {
-  margin-top: 0.875rem;
+.place-line {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  font-weight: 700;
 }
 
-.find form,
+.place-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.place-episode,
+.place-line button {
+  flex-shrink: 0;
+}
+
+.place-line button {
+  margin-left: auto;
+  font-weight: 400;
+}
+
+.panel {
+  width: min(38rem, 100% - 1.5rem);
+  max-height: 90dvh;
+  padding: 1rem;
+  border: 0;
+  border-radius: 0.75rem;
+  background: var(--room);
+  color: var(--ink);
+  overscroll-behavior: contain;
+}
+
+.panel::backdrop {
+  background: rgb(0 0 0 / 60%);
+}
+
+.panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+
+.panel h2 {
+  font-size: 1.125rem;
+}
+
+.picker {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.picker h3 {
+  font-size: 1rem;
+}
+
+.episodes {
+  padding: 0.75rem 0 0.75rem 0.75rem;
+}
+
+.episode-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(3rem, 1fr));
+  gap: 0.5rem;
+  margin-top: 0.625rem;
+}
+
+.picker [aria-pressed='true'],
+.picker [aria-current='true'] {
+  box-shadow: inset 0 0 0 2px var(--subtitle);
+}
+
+.picker form,
 .timing form {
   display: flex;
   flex-wrap: wrap;
@@ -392,7 +467,7 @@ summary {
   margin: 0.5rem 0;
 }
 
-.find input,
+.picker input,
 .timing input {
   min-height: 2.75rem;
   padding: 0 0.75rem;
@@ -401,7 +476,7 @@ summary {
   background: var(--deep);
 }
 
-.find input {
+.picker input {
   flex: 1;
   min-width: 10rem;
 }
@@ -410,7 +485,7 @@ summary {
   width: 5.5rem;
 }
 
-.find ul {
+.picker ul {
   display: grid;
   gap: 0.5rem;
   margin: 0.5rem 0;
@@ -418,7 +493,7 @@ summary {
   list-style: none;
 }
 
-.find li button {
+.picker li > button {
   width: 100%;
   text-align: left;
 }
