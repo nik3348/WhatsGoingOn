@@ -199,7 +199,12 @@ button:disabled {
   flex-shrink: 0;
 }
 
-/* An open keyboard leaves little room; keep some for the answer. */
+/* An open keyboard leaves little room; keep some for the answer. iPhones do
+   not shrink the page for theirs, so AskBar marks the page instead. */
+[data-keyboard] .starters {
+  display: none;
+}
+
 @media (max-height: 22rem) {
   .starters {
     display: none;

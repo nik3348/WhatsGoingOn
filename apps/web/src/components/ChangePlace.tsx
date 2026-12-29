@@ -5,6 +5,9 @@ import { ApiError, addShow, searchShows } from '../lib/api'
 import type { Place } from '../lib/place'
 import { matchingShows, nextEpisode } from '../lib/place'
 
+const SEARCH_FAILED =
+  'The show search is not working right now. Please try again.'
+
 interface PickerProps {
   shows: Array<ShowSummary>
   place: Place | null
@@ -58,38 +61,69 @@ export function ChangePanel({
 /** Choose an episode of the viewer's shows, or find a new show. */
 export function PlacePicker({ shows, place, onPick, onAdded }: PickerProps) {
   // Looking around changes only these; picking an episode changes the place.
-  const [browsed, setBrowsed] = useState(place?.showSlug)
+  const [browsed, setBrowsed] = useState<{
+    slug: string | undefined
+    how: 'opened' | 'chosen' | 'added'
+  }>({ slug: place?.showSlug, how: 'opened' })
   const [seasonNumber, setSeasonNumber] = useState(place?.season)
   const [query, setQuery] = useState('')
   const [results, setResults] = useState<Array<FoundShow> | null>(null)
+  const [searching, setSearching] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const browsedRef = useRef<HTMLLIElement>(null)
-  const justAdded = useRef(false)
+  // Only the newest search may show its results.
+  const searchId = useRef(0)
 
   useEffect(() => {
+    // On opening, "Next episode" at the top must stay in view.
+    if (browsed.how === 'opened') return
     browsedRef.current?.scrollIntoView({ block: 'nearest' })
     // The search result that had the focus is gone.
-    if (justAdded.current) browsedRef.current?.querySelector('button')?.focus()
-    justAdded.current = false
+    if (browsed.how === 'added')
+      browsedRef.current?.querySelector('button')?.focus()
   }, [browsed])
 
-  function browse(slug: string) {
-    setBrowsed(slug)
+  function browse(slug: string, how: 'chosen' | 'added') {
+    setBrowsed({ slug, how })
     setSeasonNumber(slug === place?.showSlug ? place.season : undefined)
   }
 
-  async function run(action: () => Promise<void>) {
+  function type(value: string) {
+    searchId.current += 1
+    setQuery(value)
+    setResults(null)
+    setSearching(false)
+  }
+
+  async function search(wanted: string) {
+    const id = ++searchId.current
+    setSearching(true)
+    setError(null)
+    try {
+      const found = await searchShows(wanted)
+      if (id === searchId.current) setResults(found)
+    } catch {
+      if (id === searchId.current) setError(SEARCH_FAILED)
+    } finally {
+      if (id === searchId.current) setSearching(false)
+    }
+  }
+
+  async function add(tvmazeId: number) {
     if (busy) return
     setBusy(true)
     setError(null)
     try {
-      await action()
+      const added = await addShow(tvmazeId)
+      onAdded(added)
+      browse(added.slug, 'added')
+      type('')
     } catch (failure: unknown) {
       setError(
         failure instanceof ApiError && failure.status === 404
           ? 'That show has no episodes to ask about yet.'
-          : 'The show search is not working right now. Please try again.',
+          : SEARCH_FAILED,
       )
     } finally {
       setBusy(false)
@@ -98,7 +132,10 @@ export function PlacePicker({ shows, place, onPick, onAdded }: PickerProps) {
 
   const current = shows.find((show) => show.slug === place?.showSlug)
   const next = current && place && nextEpisode(current, place)
-  const matching = matchingShows(shows, query)
+  // The current show comes first: its episodes are what is mostly wanted.
+  const matching = matchingShows(shows, query).sort(
+    (a, b) => Number(b === current) - Number(a === current),
+  )
 
   return (
     <div className="picker">
@@ -117,8 +154,7 @@ export function PlacePicker({ shows, place, onPick, onAdded }: PickerProps) {
         onSubmit={(event) => {
           event.preventDefault()
           const wanted = query.trim()
-          if (wanted === '') return
-          void run(async () => setResults(await searchShows(wanted)))
+          if (wanted !== '') void search(wanted)
         }}
       >
         <input
@@ -130,17 +166,10 @@ export function PlacePicker({ shows, place, onPick, onAdded }: PickerProps) {
           enterKeyHint="search"
           placeholder="Find any show"
           value={query}
-          onChange={(event) => {
-            setQuery(event.target.value)
-            setResults(null)
-          }}
+          onChange={(event) => type(event.target.value)}
         />
-        <button
-          type="submit"
-          className="quiet"
-          disabled={busy || query.trim() === ''}
-        >
-          Search
+        <button type="submit" className="quiet" disabled={query.trim() === ''}>
+          {searching ? 'Searching…' : 'Search'}
         </button>
       </form>
       {error && (
@@ -151,14 +180,14 @@ export function PlacePicker({ shows, place, onPick, onAdded }: PickerProps) {
       {matching.length > 0 && (
         <ul aria-label="Your shows">
           {matching.map((show) => {
-            const open = show.slug === browsed
+            const open = show.slug === browsed.slug
             return (
               <li key={show.slug} ref={open ? browsedRef : undefined}>
                 <button
                   type="button"
                   className="quiet"
                   aria-pressed={open}
-                  onClick={() => browse(show.slug)}
+                  onClick={() => browse(show.slug, 'chosen')}
                 >
                   {show.title}
                 </button>
@@ -188,16 +217,7 @@ export function PlacePicker({ shows, place, onPick, onAdded }: PickerProps) {
                     type="button"
                     className="quiet"
                     disabled={busy}
-                    onClick={() =>
-                      void run(async () => {
-                        const added = await addShow(show.tvmaze_id)
-                        justAdded.current = true
-                        onAdded(added)
-                        browse(added.slug)
-                        setResults(null)
-                        setQuery('')
-                      })
-                    }
+                    onClick={() => void add(show.tvmaze_id)}
                   >
                     {show.title}
                     {show.year && <span className="note"> {show.year}</span>}

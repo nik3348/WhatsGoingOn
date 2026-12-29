@@ -157,17 +157,20 @@ export function AskBar({
   )
 }
 
-/** Keep `--keyboard` at the height an iPhone keyboard covers. */
+/** Smaller differences are browser bars sliding, not a keyboard. */
+const MIN_KEYBOARD_PX = 100
+
+/** Lift the bar above an iPhone keyboard, and mark the page while it is open. */
 function useKeyboardInset() {
   useEffect(() => {
     const viewport = window.visualViewport
     if (!viewport) return
     const root = document.documentElement
-    const update = () =>
-      root.style.setProperty(
-        '--keyboard',
-        `${keyboardInset(window.innerHeight, viewport)}px`,
-      )
+    const update = () => {
+      const inset = keyboardInset(window.innerHeight, viewport)
+      root.style.setProperty('--keyboard', `${inset}px`)
+      root.toggleAttribute('data-keyboard', inset >= MIN_KEYBOARD_PX)
+    }
     update()
     viewport.addEventListener('resize', update)
     viewport.addEventListener('scroll', update)
@@ -175,6 +178,7 @@ function useKeyboardInset() {
       viewport.removeEventListener('resize', update)
       viewport.removeEventListener('scroll', update)
       root.style.removeProperty('--keyboard')
+      root.removeAttribute('data-keyboard')
     }
   }, [])
 }

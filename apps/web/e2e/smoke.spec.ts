@@ -170,6 +170,10 @@ test('looking around in the panel keeps the place and time', async ({
   await openReady(page)
   await page.getByTestId('timestamp-input').fill('10:00')
   await page.getByTestId('change-place').click()
+  await page
+    .getByTestId('change-panel')
+    .getByRole('button', { name: 'Fetched Demo Show', exact: true })
+    .click()
   await page.getByTestId('find-input').fill('zzz')
   await expect(
     page.getByRole('button', { name: 'E2E Demo Show', exact: true }),
@@ -245,4 +249,143 @@ test('time and question stay on a small screen', async ({ page }) => {
   ).toBeLessThanOrEqual(320)
   await page.evaluate(() => window.scrollTo(0, 0))
   await expect(page.getByTestId('change-place')).toBeInViewport({ ratio: 1 })
+})
+
+/** Six shows of 24 episodes, watching the last one. */
+async function stubShows(page: Page) {
+  const episodes = Array.from({ length: 24 }, (_, index) => ({
+    number: index + 1,
+    ready: true,
+  }))
+  const shows = ['a', 'b', 'c', 'd', 'e', 'f'].map((slug) => ({
+    slug,
+    title: `Show ${slug}`,
+    seasons: [{ number: 1, episodes }],
+  }))
+  await page.route('**/shows', (route) => route.fulfill({ json: shows }))
+  await page.addInitScript(() => {
+    localStorage.setItem(
+      'place',
+      JSON.stringify({ showSlug: 'f', season: 1, episode: 2, time: '10:00' }),
+    )
+  })
+}
+
+test('an error says which episode it is about after moving on', async ({
+  page,
+}) => {
+  await stubShows(page)
+  let release = () => {}
+  await page.route('**/ask', async (route) => {
+    await new Promise<void>((resolve) => (release = resolve))
+    await route.fulfill({
+      status: 503,
+      json: { detail: 'none', reason: 'no_subtitles' },
+    })
+  })
+  await page.goto('/')
+  const error = page.getByTestId('form-error')
+  const catchUp = page.getByRole('button', { name: 'Catch up' })
+
+  let asked = page.waitForRequest('**/ask')
+  await catchUp.click()
+  await asked
+  release()
+  await expect(error).toHaveText(/^No usable English subtitles/)
+  await page.getByTestId('change-place').click()
+  await page.getByTestId('next-episode').click()
+  await expect(error).toHaveCount(0)
+
+  await page.getByTestId('timestamp-input').fill('10:00')
+  asked = page.waitForRequest('**/ask')
+  await catchUp.click()
+  await asked
+  await page.getByTestId('change-place').click()
+  await page.getByTestId('next-episode').click()
+  release()
+  await expect(error).toHaveText(/^Show f S1 E3: No usable/)
+})
+
+test('a newer search replaces a slow older one', async ({ page }) => {
+  await stubShows(page)
+  let releaseOld = () => {}
+  await page.route('**/shows/search?*', async (route) => {
+    if (route.request().url().includes('severence')) {
+      await new Promise<void>((resolve) => (releaseOld = resolve))
+      await route.fulfill({ json: [] })
+    } else {
+      await route.fulfill({
+        json: [{ tvmaze_id: 5, title: 'Severance', year: '2022' }],
+      })
+    }
+  })
+  await page.goto('/')
+  await page.getByTestId('change-place').click()
+  const box = page.getByTestId('find-input')
+  const old = page.waitForRequest(/severence/)
+  await box.fill('severence')
+  await box.press('Enter')
+  await old
+  await box.fill('severance')
+  await box.press('Enter')
+  const found = page.getByRole('button', { name: /Severance/ })
+  await expect(found).toBeVisible()
+  const oldDone = page.waitForResponse(/severence/)
+  releaseOld()
+  await oldDone
+  await page.waitForTimeout(100)
+  await expect(found).toBeVisible()
+})
+
+test('the panel opens on next episode and the current show', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 667 })
+  await stubShows(page)
+  await page.goto('/')
+  await page.getByTestId('change-place').click()
+  await expect(page.getByTestId('next-episode')).toBeInViewport({ ratio: 1 })
+  await expect(
+    page.getByRole('button', { name: 'Episode 2', exact: true }),
+  ).toBeInViewport({ ratio: 1 })
+})
+
+test('a one-tap question keeps a half-written one', async ({ page }) => {
+  await openReady(page)
+  await page.getByTestId('timestamp-input').fill('10:00')
+  await page.getByTestId('question-input').fill('Why did she')
+  await page.getByRole('button', { name: 'Catch up' }).click()
+  await expect(page.getByTestId('answer-text')).toBeVisible()
+  await expect(page.getByTestId('question-input')).toHaveValue('Why did she')
+})
+
+test('the bar sits above an iPhone keyboard, without the one-tap row', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 667 })
+  await page.addInitScript(() => {
+    const viewport = Object.assign(new EventTarget(), {
+      height: 667,
+      offsetTop: 0,
+      scale: 1,
+    })
+    Object.defineProperty(window, 'visualViewport', { value: viewport })
+  })
+  await stubShows(page)
+  await page.goto('/')
+  const starters = page.getByRole('button', { name: 'Catch up' })
+  await expect(starters).toBeVisible()
+
+  const setHeight = (height: number) =>
+    page.evaluate((value) => {
+      Object.assign(window.visualViewport ?? {}, { height: value })
+      window.visualViewport?.dispatchEvent(new Event('resize'))
+    }, height)
+  await setHeight(367)
+  await expect(starters).toBeHidden()
+  const bar = await page.getByTestId('ask-bar').boundingBox()
+  expect((bar?.y ?? 0) + (bar?.height ?? 0)).toBeCloseTo(367, 0)
+
+  await setHeight(667)
+  await expect(starters).toBeVisible()
 })

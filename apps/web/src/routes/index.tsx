@@ -38,6 +38,12 @@ interface Entry {
   response: AskResponse
 }
 
+interface AskError {
+  message: string
+  /** The episode it is about; the viewer may have moved on since. */
+  about: string
+}
+
 function errorMessage(error: unknown): string {
   if (error instanceof ApiError) {
     if (error.status === 429) {
@@ -90,7 +96,7 @@ function Home() {
   const [pending, setPending] = useState<string | null>(null)
   // Newest first; kept until reload.
   const [entries, setEntries] = useState<Array<Entry>>([])
-  const [submitError, setSubmitError] = useState<string | null>(null)
+  const [submitError, setSubmitError] = useState<AskError | null>(null)
   const [me, setMe] = useState<MeResponse | null>(null)
   const [authError, setAuthError] = useState(false)
   const [limitReason, setLimitReason] = useState<string | null>(null)
@@ -161,6 +167,10 @@ function Home() {
   )?.ready
 
   const timeSec = place && parseMmSs(place.time)
+  const placeLabel =
+    selectedShow && place
+      ? `${selectedShow.title} S${place.season} E${place.episode}`
+      : ''
   const ready = place !== null && timeSec !== null && pending === null
 
   /** Move to another episode. Keeping the time could reveal that episode. */
@@ -172,6 +182,8 @@ function Home() {
     )
       return
     setPlace({ showSlug: show.slug, season, episode, time: '' })
+    setSubmitError(null)
+    setLimitReason(null)
   }
 
   function setTime(value: string) {
@@ -211,7 +223,8 @@ function Home() {
         { id: prev.length, question: asked, response },
         ...prev,
       ])
-      setQuestion('')
+      // Keep a question written since, or before a one-tap one.
+      setQuestion((current) => (current.trim() === asked ? '' : current))
       if (!episodeReady) {
         // The list still says this episode needs fetching.
         fetchShows()
@@ -220,13 +233,15 @@ function Home() {
       }
     } catch (error: unknown) {
       const reason = error instanceof ApiError ? error.reason : null
-      setQuestion(asked)
+      setQuestion((current) => (current.trim() === '' ? asked : current))
       setLimitReason(reason)
-      setSubmitError(
-        reason === 'guest_limit' && !me?.sign_in_available
-          ? "Today's free questions are used up. Please come back tomorrow."
-          : errorMessage(error),
-      )
+      setSubmitError({
+        about: placeLabel,
+        message:
+          reason === 'guest_limit' && !me?.sign_in_available
+            ? "Today's free questions are used up. Please come back tomorrow."
+            : errorMessage(error),
+      })
       if (error instanceof ApiError && error.status === 404 && !reason) {
         void loadShows()
       }
@@ -410,7 +425,12 @@ function Home() {
             onQuestionChange={setQuestion}
             pending={pending !== null}
             onAsk={(text) => void ask(text)}
-            error={submitError}
+            error={
+              submitError &&
+              (submitError.about === placeLabel
+                ? submitError.message
+                : `${submitError.about}: ${submitError.message}`)
+            }
             showSignIn={
               limitReason === 'guest_limit' && me?.sign_in_available === true
             }
