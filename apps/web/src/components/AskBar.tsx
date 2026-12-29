@@ -94,8 +94,10 @@ export function AskBar({
             key={starter.label}
             type="button"
             className="quiet"
-            disabled={!ready}
-            onClick={() => onAsk(starter.question)}
+            disabled={timeSec === null}
+            // Truly disabling the tapped button would drop keyboard focus.
+            aria-disabled={pending}
+            onClick={() => !pending && onAsk(starter.question)}
           >
             {starter.label}
           </button>

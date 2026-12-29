@@ -389,3 +389,33 @@ test('the bar sits above an iPhone keyboard, without the one-tap row', async ({
   await setHeight(667)
   await expect(starters).toBeVisible()
 })
+
+test('a one-tap question keeps keyboard focus and asks only once', async ({
+  page,
+}) => {
+  await stubShows(page)
+  let asks = 0
+  let release = () => {}
+  await page.route('**/ask', async (route) => {
+    asks += 1
+    await new Promise<void>((resolve) => (release = resolve))
+    await route.fulfill({
+      status: 503,
+      json: { detail: 'none', reason: 'no_subtitles' },
+    })
+  })
+  await page.goto('/')
+  const catchUp = page.getByRole('button', { name: 'Catch up' })
+  const asked = page.waitForRequest('**/ask')
+  await catchUp.press('Enter')
+  await asked
+  await expect(catchUp).toBeDisabled()
+  await expect(catchUp).toBeFocused()
+  await page.keyboard.press('Enter')
+
+  release()
+  await expect(page.getByTestId('form-error')).toBeVisible()
+  await expect(catchUp).toBeEnabled()
+  await expect(catchUp).toBeFocused()
+  expect(asks).toBe(1)
+})

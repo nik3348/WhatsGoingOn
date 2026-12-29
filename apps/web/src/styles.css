@@ -89,7 +89,8 @@ button {
   cursor: pointer;
 }
 
-button:disabled {
+button:disabled,
+button[aria-disabled='true'] {
   cursor: not-allowed;
   opacity: 0.55;
 }
@@ -100,7 +101,7 @@ button:disabled {
   background: var(--lift);
 }
 
-.quiet:hover:enabled {
+.quiet:hover:enabled:not([aria-disabled='true']) {
   background: #3b4e70;
 }
 
