@@ -32,20 +32,12 @@ export function TimingCheck({ timing }: { timing: TimingLine }) {
   }
 
   return (
-    <details
-      className="timing"
-      data-testid="timing-check"
-      open={!timing.confirmed}
-    >
+    <details className="timing" data-testid="timing-check">
       <summary>
-        {timing.confirmed ? 'Timing off?' : 'Does the timing match your video?'}
+        {timing.confirmed
+          ? 'Timing off?'
+          : 'Check subtitle timing. Until then, the last 30 seconds are left out.'}
       </summary>
-      {!timing.confirmed && (
-        <p>
-          Until you check, answers leave out the last 30 seconds in case the
-          subtitles run ahead.
-        </p>
-      )}
       <p>
         By my count, this starts at {formatMmSs(timing.start_sec)}:{' '}
         <q>{timing.text}</q>

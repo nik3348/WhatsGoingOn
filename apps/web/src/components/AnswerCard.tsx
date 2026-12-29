@@ -7,11 +7,10 @@ import { formatMmSs } from '../lib/timestamp'
 
 /** More cited moments than this start folded. */
 const OPEN_LINES_LIMIT = 2
-/** Sources from more episodes than this start folded. */
-const OPEN_EPISODES_LIMIT = 2
 
 export function AnswerBody({ response }: { response: AskResponse }) {
   const sources = groupSources(response.citations, response.cutoff)
+  const moments = sources.reduce((sum, item) => sum + item.moments.length, 0)
   return (
     <>
       <div className="answer-text" data-testid="answer-text">
@@ -32,12 +31,10 @@ export function AnswerBody({ response }: { response: AskResponse }) {
         )}
       </div>
       {sources.length > 0 && (
-        <details
-          className="sources"
-          data-testid="citations"
-          open={sources.length <= OPEN_EPISODES_LIMIT}
-        >
-          <summary>Where this comes from</summary>
+        <details className="sources" data-testid="citations">
+          <summary>
+            {`Where this comes from (${moments} ${moments === 1 ? 'moment' : 'moments'})`}
+          </summary>
           {sources.map((source) => (
             <Sources
               key={`${source.season}-${source.episode}`}

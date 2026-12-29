@@ -345,12 +345,7 @@ summary {
 }
 
 .earlier {
-  margin-top: 2rem;
-}
-
-.earlier h2 {
-  margin-bottom: 0.25rem;
-  font-size: 1rem;
+  margin-top: 1rem;
 }
 
 .earlier > details {

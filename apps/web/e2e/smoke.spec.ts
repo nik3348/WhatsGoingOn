@@ -28,7 +28,9 @@ test('an answer shows its place and the lines it came from', async ({
   await expect(place).toContainText('10:00 in E2E Demo Show')
   await expect(place).toContainText('season 1, episode 1')
   const citations = page.getByTestId('citations')
-  await expect(citations).toContainText('09:00 to 10:00')
+  await expect(citations).not.toHaveAttribute('open')
+  await citations.getByText('Where this comes from (1 moment)').click()
+  await expect(citations.getByText('09:00 to 10:00')).toBeVisible()
   await expect(citations).toContainText(QUESTION)
   await expect(citations).toContainText('Not seen yet')
   await expect(page.getByTestId('question-input')).toHaveValue('')
@@ -91,6 +93,9 @@ test('one-tap questions ask at once and earlier ones stay', async ({
   await page.getByTestId('question-input').fill(QUESTION)
   await page.getByTestId('ask-submit').click()
   await expect(page.getByTestId('answer-panel')).toContainText(QUESTION)
+  const earlier = page.getByTestId('earlier')
+  await expect(earlier).not.toHaveAttribute('open')
+  await earlier.getByText('Earlier questions (1)').click()
   await expect(page.getByTestId('earlier-question')).toContainText(
     'What is going on here?',
   )
@@ -113,6 +118,13 @@ test('any show can be found, asked about and its timing checked', async ({
 
   await expect(page.getByTestId('answer-text')).toContainText('Fake answer')
   await expect(page.getByTestId('unread')).toContainText('1 earlier episode')
+  const timing = page.getByTestId('timing-check')
+  await expect(timing).not.toHaveAttribute('open')
+  await timing
+    .getByText(
+      'Check subtitle timing. Until then, the last 30 seconds are left out.',
+    )
+    .click()
   await expect(page.getByTestId('timing-check')).toContainText('09:00')
   await expect(page.getByTestId('timing-check')).toContainText(
     'It was the lighthouse keeper.',

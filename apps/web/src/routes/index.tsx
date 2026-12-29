@@ -530,8 +530,8 @@ function Home() {
           )}
 
           {earlier.length > 0 && (
-            <section className="earlier" aria-labelledby="earlier-title">
-              <h2 id="earlier-title">Earlier questions</h2>
+            <details className="earlier" data-testid="earlier">
+              <summary>{`Earlier questions (${earlier.length})`}</summary>
               {earlier.map((entry) => (
                 <details key={entry.id} data-testid="earlier-question">
                   <summary>
@@ -543,7 +543,7 @@ function Home() {
                   <AnswerBody response={entry.response} />
                 </details>
               ))}
-            </section>
+            </details>
           )}
 
           {models.length > 0 && (
